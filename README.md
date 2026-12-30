@@ -148,6 +148,9 @@ http://127.0.0.1:4173. It is static and does not check files. Its results were
 recorded with the engine. A test checks those of the example, and `mise run bench` writes
 the times in web/bench.json, which the page reads.
 
+The [Pages workflow](.github/workflows/pages.yml) publishes it on
+https://melkir.github.io/dsn-validator/ when it changes on `main`.
+
 ## Use it from a program
 
 `mise run package` builds a JavaScript package in dist/ for Node, Bun, Deno and
@@ -236,7 +239,7 @@ creation by GitHub Actions in the repository settings. The runner downloads
 the pinned archives afresh. If the supplier replaces one under the same version,
 setup fails its checksum check. Run `mise run update` in a clean checkout that
 still has the original ZIP in `.cache/` to review the differences before updating
-the pin. Neither workflow publishes archives or builds.
+the pin. No workflow publishes archives or builds of the engine.
 
 ## License
 
