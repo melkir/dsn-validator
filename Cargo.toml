@@ -1,0 +1,79 @@
+[workspace]
+members = ["explorer", "tools/rules"]
+
+[package]
+name = "dsn-validator"
+version = "0.1.0"
+edition = "2024"
+description = "Check and correct French DSN payroll declarations offline"
+repository = "https://github.com/melkir/dsn-validator"
+keywords = ["dsn", "payroll", "validation", "france"]
+categories = ["command-line-utilities", "wasm"]
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "dsn"
+path = "src/main.rs"
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+anyhow = "1"
+bigdecimal = { version = "0.4", default-features = false, features = ["std"] }
+jiff = { version = "1.1.1", default-features = false, features = ["std"] }
+regex = { version = "1.13.2", default-features = false, features = ["std", "perf"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Compiles the rules of the norms into the engine.
+[build-dependencies]
+anyhow = "1"
+dsn-rules = { path = "tools/rules" }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+clap = { version = "4", features = ["derive", "env"] }
+lsp-server = "0.10.0"
+lsp-types = "0.97.0"
+tempfile = "3"
+
+# Smaller but slow to build, for the package.
+[profile.dist]
+inherits = "release"
+codegen-units = 1
+lto = true
+strip = true
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+missing_errors_doc = "allow"
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+# Names inside the archive always use lowercase extensions.
+case_sensitive_file_extension_comparisons = "allow"
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+assertions_on_result_states = "warn"
+dbg_macro = "deny"
+excessive_nesting = "warn"
+float_cmp = "warn"
+get_unwrap = "deny"
+indexing_slicing = "deny"
+let_underscore_must_use = "deny"
+map_err_ignore = "warn"
+mem_forget = "deny"
+panic = "deny"
+panic_in_result_fn = "deny"
+string_slice = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+unused_result_ok = "deny"
+unwrap_in_result = "deny"
+unwrap_used = "deny"
+redundant_clone = "deny"
+wildcard_enum_match_arm = "deny"
+
+[lints]
+workspace = true

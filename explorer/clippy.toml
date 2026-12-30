@@ -1,0 +1,14 @@
+# This package has its own file, so what the one of the workspace says is repeated.
+allow-dbg-in-tests = true
+allow-expect-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-panic-in-tests = true
+allow-unwrap-in-tests = true
+excessive-nesting-threshold = 5
+# Generated code grows by default. A function that needs more than this does too much.
+too-many-lines-threshold = 50
+cognitive-complexity-threshold = 10
+too-many-arguments-threshold = 5
+type-complexity-threshold = 100
+max-struct-bools = 1
+max-fn-params-bools = 1

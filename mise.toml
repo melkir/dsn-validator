@@ -1,0 +1,125 @@
+min_version = "2026.9.0"
+
+[tools]
+rust = { version = "1.100.1", components = "clippy,rustfmt,rust-src", targets = "wasm32-unknown-unknown,aarch64-unknown-linux-musl" }
+bun = "1.5.0"
+
+[env]
+DSN_RELEASES = "2026.1.0.20 2027.1.0.7"
+
+[tasks.download]
+hide = true
+run = """
+mkdir -p .cache
+for release in $DSN_RELEASES; do
+  test -f .cache/dsn-$release.zip || curl -f --proto =https --remove-on-error -o .cache/dsn-$release.zip \
+    https://dsn-val.net-entreprises.fr/${release%.*.*}/autocontrole-dsn-val_linux_${release}_64.zip
+done
+shasum -a 256 -c reference/SHA256SUMS
+"""
+
+[tasks.setup]
+description = "Install the dependencies and download DSN-Val, which holds the norms that the build needs"
+depends = ["download"]
+run = [
+  "cargo fetch --locked",
+  "bun install --frozen-lockfile",
+]
+
+[tasks."setup:reference"]
+description = "Build the Docker images that run DSN-Val itself"
+depends = ["download"]
+run = """
+for release in $DSN_RELEASES; do
+  docker build -f reference/Dockerfile --build-arg RELEASE=$release -t dsn-val:$release . || exit
+done
+"""
+
+[tasks.dsn]
+description = "Run the command line, such as: mise run dsn check FILE"
+dir = "{{cwd}}"
+run = "cargo run --offline --quiet --manifest-path {{config_root}}/Cargo.toml --"
+
+[tasks.build]
+description = "Build the release CLI and WASM module"
+run = [
+  "cargo build --offline --release --bins --examples",
+  "cargo build --offline --release --lib --target wasm32-unknown-unknown",
+]
+
+[tasks.lint]
+description = "Check the format, the types and the lint rules"
+run = [
+  "cargo fmt --all --check",
+  "cargo clippy --offline --workspace --all-targets -- -D warnings",
+  "cargo clippy --offline --lib --target wasm32-unknown-unknown -- -D warnings",
+  "bunx tsc",
+  "bunx oxlint --type-aware --deny-warnings editors js tools web",
+]
+
+[tasks.test]
+description = "Test the corrections, the command line and both servers"
+run = "cargo test --offline --workspace"
+
+[tasks.compare]
+description = "Compare the engine with DSN-Val on the given synthetic files, or on tests/cases"
+depends = ["build"]
+run = "bun tools/compare.ts"
+
+[tasks.fuzz]
+description = "Compare the engine with DSN-Val on random changes to tests/cases: mise run fuzz [COUNT] [SEED]"
+depends = ["build"]
+run = "bun tools/fuzz.ts"
+
+[tasks.verify]
+description = "Run every check"
+depends = ["lint", "test", "compare"]
+
+[tasks.package]
+description = "Build the JavaScript package in dist/"
+run = [
+  "cargo build --offline --profile dist --lib --target wasm32-unknown-unknown",
+  "bun tools/package.ts",
+]
+
+[tasks."web:build"]
+description = "Build the static landing page with its font licenses"
+run = [
+  "rm -rf target/web",
+  "bun build --minify --outdir target/web web/index.html",
+  "cp node_modules/@fontsource/andika/LICENSE target/web/andika.txt",
+  "cp node_modules/@fontsource-variable/sometype-mono/LICENSE target/web/sometype-mono.txt",
+]
+
+[tasks.web]
+description = "Build the landing page in target/web and show it on this computer"
+depends = ["web:build"]
+run = [
+  """bun -e 'const { url } = Bun.serve({ hostname: "127.0.0.1", port: 4173, fetch: ({ url }) => new Response(Bun.file("target/web" + new URL(url).pathname.replace(/[/]$/, "/index.html"))) }); console.log("Page on " + url)' """,
+]
+
+[tasks.explorer]
+description = "Browse declarations in a window (prototype): mise run explorer [FILE…]"
+dir = "{{cwd}}"
+run = "cargo run --offline --release --quiet --manifest-path {{config_root}}/Cargo.toml -p dsn-explorer --"
+
+[tasks."explorer:app"]
+description = "Build the explorer as a Mac app, target/Explorateur DSN.app"
+run = [
+  "cargo build --offline --release -p dsn-explorer",
+  "bun tools/app.ts",
+]
+
+[tasks.extension]
+description = "Build the VS Code extension as target/dsn-validator.vsix"
+run = "bun tools/extension.ts"
+
+[tasks.bench]
+env = { CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER = "rust-lld" }
+description = "Time the engine and DSN-Val on synthetic declarations"
+depends = ["build"]
+run = "bun tools/bench.ts"
+
+[tasks.update]
+description = "Move to the latest DSN-Val release of each series"
+run = "bun tools/update.ts"

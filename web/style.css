@@ -1,0 +1,985 @@
+@import "@fontsource/andika/latin-400.css";
+@import "@fontsource/andika/latin-700.css";
+@import "@fontsource-variable/sometype-mono/wght.css";
+
+/* Blue ink on white paper. Red is for the corrections and the margin. */
+:root {
+  --paper: #fff;
+  --tint: #f1f4fc;
+  --rule: #d5dcf2;
+  --margin: #ef8fa8;
+  --ink: #1d2a6b;
+  --pencil: #56608f;
+  --red: #c4123a;
+  --mono: "Sometype Mono Variable", monospace;
+  /* The width of the margin, where the links are. */
+  --gap: max(6rem, calc((100vw - 70rem) / 2));
+  color: var(--ink);
+  background: var(--paper);
+  font: 1.0625rem/1.6 Andika, sans-serif;
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body,
+h1,
+h2,
+h3,
+p,
+ol,
+pre,
+dl,
+dd {
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  position: relative;
+  max-width: calc(var(--gap) + 74rem);
+  padding: 0 2rem 2.5rem var(--gap);
+}
+
+body::before {
+  position: absolute;
+  inset: 0 auto 0 calc(var(--gap) - 1.25rem);
+  width: 2px;
+  background: var(--margin);
+  content: "";
+}
+
+a {
+  color: inherit;
+  text-underline-offset: 3px;
+}
+
+:focus-visible {
+  outline: 3px solid #3d6bff;
+  outline-offset: 2px;
+}
+
+header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.75rem;
+  align-items: baseline;
+  padding-top: 1.4rem;
+}
+
+header b {
+  margin-right: auto;
+  font-size: 1.125rem;
+}
+
+.hero {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.1rem 3.5rem;
+  justify-content: space-between;
+  align-items: center;
+  padding-top: 3rem;
+}
+
+h1 {
+  flex-basis: 100%;
+  font-size: clamp(2.4rem, 5.6vw, 4.5rem);
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+
+h2 {
+  font-size: clamp(1.5rem, 3vw, 2rem);
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+
+h3 {
+  font-size: 1.1875rem;
+  line-height: 1.35;
+}
+
+.lead {
+  flex: 1 1 20rem;
+  max-width: 46ch;
+  font-size: 1.1875rem;
+}
+
+section {
+  padding-top: 5.25rem;
+}
+
+/* The example belongs to the first screen. */
+#exemple {
+  padding-top: 3rem;
+}
+
+.about pre {
+  color: var(--paper);
+  background: var(--ink);
+}
+
+/* One panel for each use: what it does, then what it shows. */
+.tool {
+  display: grid;
+  grid-template-columns: minmax(0, 6fr) minmax(0, 8fr);
+  margin-top: 1.5rem;
+  overflow: clip;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+}
+
+.about {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding: 1.75rem;
+  background: var(--tint);
+}
+
+.about h3 {
+  font-size: clamp(1.7rem, 3vw, 2.2rem);
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+}
+
+.about h3 span {
+  color: rgb(29 42 107 / 60%);
+}
+
+/* The colours of highlighters. */
+#check .about {
+  background: #ffd9e3;
+}
+
+#edit .about {
+  background: #cdf3d6;
+}
+
+#mcp .about {
+  background: #cfe0ff;
+}
+
+#lsp .about {
+  background: #fff0a6;
+}
+
+.about em {
+  color: #ff9db3;
+}
+
+.about .text {
+  color: #9fe8b4;
+}
+
+h4 {
+  margin: 0;
+  font-size: 1.1875rem;
+}
+
+.shown h4 + * {
+  margin-top: 0.4rem;
+}
+
+.shown h4 + :is(.talk, .file) {
+  margin-top: 1.1rem;
+}
+
+.shown p + pre {
+  margin-top: 1.1rem;
+}
+
+.about pre {
+  margin-top: 0.6rem;
+  padding: 0.8rem 0.9rem;
+  font-size: 0.8125rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.about code {
+  white-space: nowrap;
+}
+
+.shown {
+  min-width: 0;
+  padding: 1.75rem;
+}
+
+.shown pre {
+  padding: 0;
+  border-radius: 0;
+  background: none;
+}
+
+/* The conversation is long: what it is about stays in view beside it. */
+.stay {
+  position: sticky;
+  top: 1.75rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.6rem;
+}
+
+/* The list of examples, and the file that each one shows. */
+.api {
+  display: grid;
+  grid-template-columns: 16rem minmax(0, 1fr);
+  gap: 1.5rem 2.5rem;
+  margin-top: 1.75rem;
+}
+
+fieldset {
+  display: grid;
+  gap: 0.35rem;
+  align-content: start;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+legend,
+fieldset input {
+  position: absolute;
+  opacity: 0;
+}
+
+fieldset label {
+  position: relative;
+  padding: 0.6rem 0.9rem;
+  border-left: 3px solid var(--rule);
+  color: var(--pencil);
+  cursor: pointer;
+}
+
+fieldset label:hover {
+  color: var(--ink);
+}
+
+fieldset label:has(:checked) {
+  border-color: var(--red);
+  color: var(--ink);
+  background: var(--tint);
+  font-weight: 700;
+}
+
+fieldset label:has(:focus-visible) {
+  outline: 3px solid #3d6bff;
+}
+
+/* They share one cell, so that a choice moves nothing. */
+.files {
+  display: grid;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+}
+
+.files > div {
+  display: none;
+  flex-direction: column;
+  min-width: 0;
+  transition: opacity 0.25s;
+}
+
+.api:has([value="dossier"]:checked) [data-example="dossier"],
+.api:has([value="corriger"]:checked) [data-example="corriger"],
+.api:has([value="serveur"]:checked) [data-example="serveur"],
+.api:has([value="rubrique"]:checked) [data-example="rubrique"] {
+  display: flex;
+
+  @starting-style {
+    opacity: 0;
+  }
+}
+
+.files p {
+  padding: 0.6rem 1.25rem;
+  border-bottom: 1px solid var(--rule);
+  color: var(--pencil);
+  background: var(--tint);
+  font: 0.875rem var(--mono);
+}
+
+.files pre {
+  padding: 1.1rem 1.25rem;
+  border-radius: 0;
+  background: none;
+}
+
+.files .result {
+  margin-top: auto;
+  border-top: 1px solid var(--rule);
+  color: var(--pencil);
+}
+
+.file .n {
+  display: inline-block;
+  width: 2.5rem;
+  color: var(--pencil);
+  user-select: none;
+}
+
+.file u {
+  text-decoration: underline wavy var(--red);
+  text-underline-offset: 4px;
+}
+
+.hint {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0.9rem 0 0 2.5rem;
+  padding: 0.8rem 1rem;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  font-size: 0.9375rem;
+  line-height: 1.45;
+  box-shadow: 0 6px 20px rgb(29 42 107 / 12%);
+}
+
+.command {
+  flex: 1 1 auto;
+  padding: 0.65rem 1.1rem;
+  font-size: 1rem;
+}
+
+.about pre span {
+  color: #9fb0ee;
+  user-select: none;
+}
+
+.command span {
+  color: var(--pencil);
+  user-select: none;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.main {
+  padding: 0.65rem 1.3rem;
+  border-radius: 6px;
+  color: var(--paper);
+  background: var(--ink);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.main:hover {
+  background: #2c3d92;
+}
+
+/* The size on the left, as the list of examples below, and the times on the right. */
+.bench {
+  display: grid;
+  grid-template-columns: 16rem minmax(0, 1fr);
+  gap: 1.5rem 2.5rem;
+  margin-top: 1.5rem;
+}
+
+.size {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.size span {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+
+.size output {
+  font-weight: 700;
+  font-size: 1.5rem;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.size input {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--ink);
+  cursor: pointer;
+}
+
+.race p {
+  display: grid;
+  grid-template-columns: 6rem minmax(0, 1fr) 6.6rem;
+  gap: 0.75rem;
+  align-items: center;
+  margin-bottom: 0.5rem;
+  color: var(--pencil);
+  line-height: 1.4;
+}
+
+.race i {
+  display: block;
+  height: 2.25rem;
+  background: var(--tint);
+}
+
+.race i i {
+  min-width: 3px;
+  background: #a9b3d6;
+}
+
+.race b {
+  white-space: nowrap;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.race .ours {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.ours b {
+  font-weight: 700;
+  font-size: 1.2rem;
+}
+
+.ours i i {
+  background: var(--red);
+}
+
+.memory {
+  margin-top: 1.1rem;
+  color: var(--pencil);
+  font-size: 0.9375rem;
+}
+
+.memory b {
+  color: var(--ink);
+}
+
+
+section > p {
+  max-width: 64ch;
+  margin-top: 0.75rem;
+}
+
+#installation pre {
+  margin-top: 1rem;
+}
+
+section > .method {
+  max-width: 80ch;
+  margin-top: 1.5rem;
+  color: var(--pencil);
+  font-size: 0.875rem;
+}
+
+footer {
+  color: var(--pencil);
+}
+
+code,
+pre {
+  font-family: var(--mono);
+}
+
+/* The example, corrected as a teacher would: the links are in the margin. */
+.sheet {
+  position: relative;
+  margin-top: 1.75rem;
+  border-top: 1px solid var(--rule);
+}
+
+.line {
+  display: grid;
+  grid-template-columns: 2.6rem 20rem 12rem minmax(0, 1fr);
+  gap: 0 0.9rem;
+  align-items: center;
+  min-height: 2.6rem;
+  border-bottom: 1px solid var(--rule);
+}
+
+.number {
+  color: var(--pencil);
+  font: 0.85rem var(--mono);
+  text-align: right;
+}
+
+.name {
+  color: var(--pencil);
+}
+
+.line code {
+  font-size: 1.0625rem;
+  white-space: nowrap;
+}
+
+.note {
+  color: var(--red);
+  line-height: 1.3;
+  transition: opacity 0.25s;
+}
+
+.skip {
+  padding: 0.2rem 0 0.2rem 3.5rem;
+  border-bottom: 1px solid var(--rule);
+  color: var(--pencil);
+  background: var(--tint);
+  font-size: 0.875rem;
+}
+
+.links {
+  position: absolute;
+  top: 0;
+  left: -6rem;
+  width: 6.75rem;
+  height: 100%;
+  overflow: visible;
+  transition: stroke 0.25s;
+  fill: none;
+  stroke: var(--red);
+  stroke-linecap: round;
+  stroke-width: 2;
+  pointer-events: none;
+}
+
+.old {
+  position: relative;
+}
+
+.old::after {
+  position: absolute;
+  top: 52%;
+  right: -2px;
+  left: -2px;
+  height: 2px;
+  background: var(--red);
+  transform: scaleX(0) rotate(-3deg);
+  transform-origin: left;
+  transition: transform 0.25s;
+  content: "";
+}
+
+.pen {
+  margin-left: 0.5rem;
+  color: var(--red);
+  font: 700 1.0625rem Andika, sans-serif;
+  opacity: 0;
+  transition: opacity 0.2s 0.15s;
+}
+
+[data-fixed="from"] [data-from] .old::after,
+[data-fixed="to"] [data-to] .old::after {
+  transform: scaleX(1) rotate(-3deg);
+}
+
+[data-fixed="from"] [data-from] .pen,
+[data-fixed="to"] [data-to] .pen {
+  opacity: 1;
+}
+
+:is([data-fixed="from"], [data-fixed="to"]) .note {
+  visibility: hidden;
+  opacity: 0;
+}
+
+:is([data-fixed="from"], [data-fixed="to"]) .links {
+  stroke: #8b9ad6;
+}
+
+.verdict {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.25rem;
+  align-items: center;
+  margin-top: 1.1rem;
+}
+
+.verdict strong {
+  flex: 1 1 13.5em;
+  color: var(--red);
+  font-size: 1.1875rem;
+}
+
+:is([data-fixed="from"], [data-fixed="to"]) .verdict strong {
+  color: var(--ink);
+}
+
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+button {
+  padding: 0.55rem 1.1rem;
+  border: 2px solid var(--ink);
+  border-radius: 6px;
+  color: var(--ink);
+  background: var(--paper);
+  font: 700 1rem/1.3 Andika, sans-serif;
+  text-align: left;
+  cursor: pointer;
+}
+
+button span {
+  display: block;
+  font-weight: 400;
+  font-size: 0.875rem;
+}
+
+button:hover {
+  background: var(--tint);
+}
+
+button[aria-pressed="true"] {
+  color: var(--paper);
+  background: var(--ink);
+}
+
+.talk {
+  display: grid;
+  gap: 1.1rem;
+  font-size: 0.9375rem;
+}
+
+.me {
+  justify-self: end;
+  max-width: 85%;
+  padding: 0.55rem 1rem;
+  border-radius: 1.25rem;
+  background: var(--tint);
+}
+
+.ai code {
+  padding: 0.1em 0.35em;
+  border-radius: 5px;
+  background: var(--tint);
+  font-size: 0.875em;
+}
+
+/* What the agent did between two messages. Each step opens. */
+.trace {
+  display: grid;
+  gap: 0.15rem;
+  color: var(--pencil);
+  font-size: 0.875rem;
+}
+
+.trace > p,
+.trace summary {
+  width: fit-content;
+  margin: 0;
+  padding: 0.2rem 0;
+}
+
+summary {
+  position: relative;
+  cursor: pointer;
+  list-style: none;
+}
+
+.trace summary {
+  padding-right: 1.4rem;
+}
+
+.files summary {
+  padding: 1.1rem 2.5rem 1.1rem 1.25rem;
+  font: 0.875rem var(--mono);
+}
+
+.files summary::after {
+  right: 1.25rem;
+  bottom: 1.5rem;
+}
+
+.files details pre {
+  padding-top: 0;
+}
+
+summary::-webkit-details-marker {
+  display: none;
+}
+
+summary::after {
+  position: absolute;
+  right: 0.25rem;
+  bottom: 0.65rem;
+  width: 0.4rem;
+  height: 0.4rem;
+  border: solid currentcolor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+  transition: transform 0.2s;
+  content: "";
+}
+
+[open] summary::after {
+  transform: rotate(45deg);
+}
+
+summary:hover,
+.trace code {
+  color: var(--ink);
+}
+
+.trace details p {
+  margin: 0.25rem 0 0.5rem;
+}
+
+@supports (interpolate-size: allow-keywords) {
+  details {
+    interpolate-size: allow-keywords;
+  }
+
+  details::details-content {
+    height: 0;
+    overflow: clip;
+    transition:
+      height 0.2s ease-out,
+      content-visibility 0.2s allow-discrete;
+  }
+
+  [open]::details-content {
+    height: auto;
+  }
+}
+
+/* On the first screen, the links are drawn from the wrong line to the others, then explained. */
+@media (prefers-reduced-motion: no-preference) {
+  .links path {
+    animation: draw 0.6s ease-out backwards;
+    animation-delay: calc(0.5s + var(--turn) * 0.12s);
+    stroke-dasharray: 1;
+  }
+
+  .note {
+    animation: appear 0.4s 1.6s backwards;
+  }
+}
+
+@keyframes draw {
+  from {
+    opacity: 0;
+    stroke-dashoffset: 1;
+  }
+
+  30% {
+    opacity: 1;
+  }
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+
+/* The conversation plays when it comes into view: page.ts starts it. Without
+   the script, everything is simply there. */
+@media (prefers-reduced-motion: no-preference) {
+  .talk[data-play] :is(.me, .ai, .trace > *):not(:first-child.me) {
+    animation: arrive 0.35s ease-out both;
+    animation-delay: calc(var(--turn) * 0.45s);
+  }
+
+  .talk[data-play="wait"] :is(.me, .ai, .trace > *):not(:first-child.me) {
+    animation-play-state: paused;
+  }
+}
+
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+#replay {
+  margin-top: 1.1rem;
+}
+
+.replay {
+  padding: 0.1rem 0.75rem;
+  border: 1px solid var(--rule);
+  border-radius: 1rem;
+  color: var(--ink);
+  background: none;
+  font: inherit;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.replay:hover {
+  background: var(--tint);
+}
+
+.shown .trace pre {
+  margin: 0.25rem 0 0.6rem;
+  padding: 0.7rem 0.9rem;
+  border-radius: 10px;
+  color: var(--ink);
+  background: var(--tint);
+  font-size: 0.8125rem;
+}
+
+pre {
+  padding: 0.9rem 1rem;
+  overflow-x: auto;
+  border-radius: 6px;
+  background: var(--tint);
+  font-size: 0.875rem;
+  line-height: 1.65;
+}
+
+pre em {
+  color: var(--red);
+  font-style: normal;
+}
+
+/* The code is marked by hand. Red stays for the errors. */
+.key {
+  font-weight: 700;
+}
+
+.call {
+  color: #2456d6;
+}
+
+.text {
+  color: #1b7339;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: 1.75rem 2.25rem;
+  margin-top: 1.75rem;
+}
+
+.facts p {
+  margin-top: 0.25rem;
+}
+
+footer {
+  margin-top: 5.25rem;
+  padding-top: 1.1rem;
+  border-top: 1px solid var(--rule);
+  font-size: 0.9375rem;
+}
+
+@media (max-width: 1000px) {
+  .tool,
+  .api,
+  .bench {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* The code already says which field it is. */
+  .line {
+    grid-template-columns: 2.6rem 20rem minmax(0, 1fr);
+  }
+
+  .name {
+    display: none;
+  }
+}
+
+@media (max-width: 700px) {
+  :root {
+    --gap: 2.75rem;
+    font-size: 1rem;
+  }
+
+  body {
+    padding-right: 1rem;
+  }
+
+  body::before {
+    left: calc(var(--gap) - 0.75rem);
+  }
+
+  header b {
+    width: 100%;
+  }
+
+  .hero {
+    padding-top: 2.25rem;
+  }
+
+  .about,
+  .shown {
+    padding: 1.1rem;
+  }
+
+  .actions > * {
+    flex: 1 1 auto;
+    text-align: center;
+  }
+
+  /* The bar has the whole width, under its name and its time. */
+  .race p {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.2rem 0.5rem;
+    margin-bottom: 0.9rem;
+  }
+
+  .race p > i {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    height: 1.6rem;
+  }
+
+  section {
+    padding-top: 3.75rem;
+  }
+
+  .line {
+    grid-template-columns: 2rem minmax(0, 1fr);
+    gap: 0.1rem 0.6rem;
+    padding: 0.45rem 0;
+  }
+
+  .line code {
+    font-size: 0.875rem;
+  }
+
+  .note {
+    grid-column: 2;
+    font-size: 0.9375rem;
+  }
+
+  .skip {
+    padding-left: 2.6rem;
+  }
+
+  .links {
+    left: -2.75rem;
+    width: 3.5rem;
+  }
+
+  .verdict strong {
+    flex-basis: 100%;
+  }
+
+  .choices {
+    width: 100%;
+  }
+
+  .choices button {
+    flex: 1;
+    padding: 0.55rem 0.7rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::after {
+    transition: none !important;
+  }
+}

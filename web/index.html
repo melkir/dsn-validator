@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self' data:; img-src data:; base-uri 'none'; form-action 'none'" />
+    <title>dsn-validator : contrôlez vos DSN en local</title>
+    <meta name="description" content="Contrôlez et corrigez vos DSN sur votre ordinateur : terminal, éditeur, code ou agent IA." />
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="./style.css" />
+    <script type="module" src="./page.ts"></script>
+  </head>
+  <body>
+    <!-- The example is tests/cases/linked-contract.dsn, and tests/correct.rs checks its results. tools/bench.ts writes the times in bench.json. -->
+    <header><b>dsn-validator</b><a href="#installation">Installer</a><a href="#vitesse">Vitesse</a><a href="#commandes">Commandes</a><a href="#code">Code</a></header>
+    <main>
+    <div class="hero">
+    <h1>Vos DSN contrôlées en un instant</h1>
+    <p class="lead">Les règles de DSN‑Val, sur votre ordinateur. 1 000 salariés en moins de 0,2 seconde.</p>
+    <div class="actions"><pre class="command"><span>$</span> dsn check juin.dsn</pre><a class="main" href="#commandes">Voir les commandes</a></div>
+    </div>
+
+    <section id="exemple">
+    <h2>Une erreur, plusieurs lignes : il fait le lien</h2>
+    <p>Le contrat et ses rémunérations n’ont pas le même numéro. Lequel est le bon ?</p>
+    <div class="sheet" id="sheet">
+    <svg class="links" aria-hidden="true"></svg>
+    <div class="line" data-from><span class="number">57</span><code>S21.G00.40.009,'<span class="old">00002</span>'<span class="pen" aria-hidden="true">00001</span></code><span class="name">Numéro du contrat</span><span class="note">Ce contrat n’a aucune rémunération.</span></div>
+    <div class="skip">27 lignes entre le contrat et les rémunérations</div>
+    <div class="line" data-to><span class="number">85</span><code>S21.G00.51.010,'<span class="old">00001</span>'<span class="pen" aria-hidden="true">00002</span></code><span class="name">Numéro du contrat</span><span class="note">Ce numéro de contrat n’existe pas.</span></div>
+    <div class="line" data-to><span class="number">90</span><code>S21.G00.51.010,'<span class="old">00001</span>'<span class="pen" aria-hidden="true">00002</span></code><span class="name">Numéro du contrat</span><span class="note"></span></div>
+    <div class="line" data-to><span class="number">98</span><code>S21.G00.51.010,'<span class="old">00001</span>'<span class="pen" aria-hidden="true">00002</span></code><span class="name">Numéro du contrat</span><span class="note"></span></div>
+    <div class="line" data-to><span class="number">103</span><code>S21.G00.51.010,'<span class="old">00001</span>'<span class="pen" aria-hidden="true">00002</span></code><span class="name">Numéro du contrat</span><span class="note"></span></div>
+    <div class="skip">Puis l’ancienneté</div>
+    <div class="line" data-to><span class="number">118</span><code>S21.G00.86.001,'07'</code><span class="name">Type</span><span class="note">L’ancienneté de ce contrat manque.</span></div>
+    <div class="line" data-to><span class="number">121</span><code>S21.G00.86.005,'<span class="old">00001</span>'<span class="pen" aria-hidden="true">00002</span></code><span class="name">Numéro du contrat</span><span class="note">Ce numéro ne correspond à aucun contrat.</span></div>
+    <div class="verdict"><strong role="status">4 erreurs</strong><div class="choices" role="group" aria-label="Quel est le bon numéro ?"><button type="button" aria-pressed="false" value="from">00001 est le bon<span>corriger 1 ligne</span></button><button type="button" aria-pressed="false" value="to">00002 est le bon<span>corriger 5 lignes</span></button></div></div>
+    </div>
+    </section>
+
+    <section id="vitesse">
+    <h2>Contrôler une déclaration</h2>
+    <div class="bench">
+    <div>
+      <label class="size"><span>Salariés <output></output></span><input type="range" min="0" max="3" step="1" value="1" /></label>
+      <p class="memory">Mémoire : <b></b> contre <span></span></p>
+    </div>
+    <div class="race">
+      <p class="ours"><span>dsn check</span><i><i></i></i><b></b></p>
+      <p><span>DSN‑Val</span><i><i></i></i><b></b></p>
+      <button type="button" class="replay" id="rerun">Revoir en temps réel</button>
+    </div>
+    </div>
+    <p class="method">Temps médian sur 5 essais, démarrage compris, ou un seul essai de DSN‑Val pour 10 000 salariés. Pic de mémoire sur un essai. Fichiers inventés, même conteneur Linux, Apple M2. DSN‑Val 2026.1.0.20.</p>
+    </section>
+
+    <section id="commandes">
+    <h2>Quatre commandes, un seul moteur</h2>
+    <article class="tool" id="check">
+    <div class="about"><h3><span>dsn</span> check</h3><p>Contrôle un fichier ou tout un dossier.</p><pre><span>$</span> dsn check juin.dsn
+juin.dsn:38: <em>erreur</em> S90.G00.90.001/CST-11
+  Le nombre de rubriques déclaré ne
+  correspond pas au contenu de l'envoi.</pre></div>
+    <div class="shown"><h4>Et corrige, avec --fix</h4><p>Seulement ce qui n’a qu’une réponse : espaces, écriture des valeurs, totaux.</p>
+    <pre>$ dsn check juin.dsn --fix
+juin.dsn : 1 ligne corrigée
+Ligne 38
+  <em>- S90.G00.90.001,'12'</em>
+  <span class="text">+ S90.G00.90.001,'39'</span></pre></div>
+    </article>
+    <article class="tool" id="edit">
+    <div class="about"><h3><span>dsn</span> edit</h3><p>Change une ligne, garde les accents et contrôle le résultat.</p><pre><span>$</span> dsn edit juin.dsn --set 57=00001
+juin.dsn : 1 ligne corrigée
+Ligne 57
+  <em>- S21.G00.40.009,'00002'</em>
+  <span class="text">+ S21.G00.40.009,'00001'</span>
+juin.dsn : aucune erreur trouvée
+(341 règles, norme P26V01).
+Contrôle partiel. Seul DSN-Val fait foi.</pre></div>
+    <div class="shown"><h4>Trouvez les lignes avec dsn show</h4><p>Par numéro ou par rubrique, avec son nom.</p>
+    <pre>$ dsn show juin.dsn 57 S21.G00.51.010
+   57  S21.G00.40.009,'00002'  (Numéro du contrat)
+   85  S21.G00.51.010,'00001'  (Numéro du contrat)
+   90  S21.G00.51.010,'00001'  (Numéro du contrat)
+   98  S21.G00.51.010,'00001'  (Numéro du contrat)
+  103  S21.G00.51.010,'00001'  (Numéro du contrat)</pre></div>
+    </article>
+    <article class="tool" id="mcp">
+    <div class="about"><div class="stay"><h3><span>dsn</span> mcp</h3><p>Pour un agent IA. Il ne lit une ligne et n’écrit qu’avec votre accord.</p><pre><span>$</span> claude mcp add dsn -- dsn mcp</pre></div></div>
+    <div class="shown"><h4>Quand deux lignes se contredisent, il demande</h4><div class="talk">
+    <p class="me">Vérifie juin.dsn et corrige-la.</p>
+    <div class="trace">
+    <p><code>check</code></p>
+    <details><summary><code>show</code></summary><p>« Comparer les numéros de contrat qui ne concordent pas, pour vous demander lequel est le bon. »</p><pre>57: S21.G00.40.009,'00002'
+85: S21.G00.51.010,'00001'
+118: S21.G00.86.001,'07'
+121: S21.G00.86.005,'00001'</pre></details>
+    </div>
+    <p class="ai">Le contrat est déclaré sous le numéro <code>00002</code> (ligne 57), alors que la rémunération (ligne 85) et l’ancienneté (ligne 121) renvoient à <code>00001</code> ; ces quatre erreurs semblent toutes venir de cet écart, et je n’ai encore rien modifié.</p>
+    <p class="ai">Quel est le bon numéro de contrat de ce salarié, <code>00001</code> ou <code>00002</code> ?</p>
+    <p class="me">Il n’a qu’un seul contrat. Le numéro des rémunérations est le bon.</p>
+    <div class="trace">
+    <details><summary><code>edit</code></summary><pre>Ligne 57
+  <em>- S21.G00.40.009,'00002'</em>
+  <span class="text">+ S21.G00.40.009,'00001'</span></pre></details>
+    </div>
+    <p class="ai">J’ai remplacé le numéro de contrat <code>00002</code> par <code>00001</code> à la ligne 57 de <code>juin.dsn</code>, ce qui résout les quatre erreurs sans en introduire de nouvelle. Ce contrôle reste partiel : seul DSN-Val fait foi.</p>
+    </div>
+    <button type="button" id="replay" class="replay" hidden>Revoir</button></div>
+    </article>
+    <article class="tool" id="lsp">
+    <div class="about"><h3><span>dsn</span> lsp</h3><p>Pour votre éditeur. L’extension VS Code et Cursor le lance toute seule.</p><pre><span>$</span> mise run extension
+<span>$</span> code --install-extension target/dsn-validator.vsix</pre></div>
+    <div class="shown"><h4>Les erreurs pendant la saisie</h4><pre class="file"><span class="n">37</span>S21.G00.11.022,'1486'
+<span class="n">38</span><u>S90.G00.90.001,'12'</u>
+<span class="n">39</span>S90.G00.90.002,'1'</pre>
+    <div class="hint"><p>Le nombre de rubriques déclaré ne correspond pas au contenu de l’envoi.</p><p class="call">Remplacer par 39</p></div></div>
+    </article>
+    </section>
+
+    <section id="code">
+    <h2>Et dans votre code</h2>
+    <p>Pour Node, Bun, Deno et le navigateur.</p>
+    <div class="api">
+    <fieldset><legend>Exemple</legend>
+    <label><input type="radio" name="example" value="dossier" checked />Contrôler un dossier</label>
+    <label><input type="radio" name="example" value="corriger" />Corriger un fichier</label>
+    <label><input type="radio" name="example" value="serveur" />Servir une API avec Bun</label>
+    <label><input type="radio" name="example" value="rubrique" />Décrire une rubrique</label>
+    </fieldset>
+    <div class="files">
+    <div data-example="dossier"><p>dossier.js</p><pre><span class="key">import</span> { glob, readFile } <span class="key">from</span> <span class="text">"node:fs/promises"</span>
+<span class="key">import</span> { load } <span class="key">from</span> <span class="text">"dsn-validator"</span>
+
+<span class="key">const</span> validator = <span class="key">await</span> <span class="call">load</span>()
+
+<span class="key">for</span> <span class="key">await</span> (<span class="key">const</span> path <span class="key">of</span> <span class="call">glob</span>(<span class="text">"dsn/*.dsn"</span>)) {
+  <span class="key">const</span> { diagnostics } = validator.<span class="call">check</span>(<span class="key">await</span> <span class="call">readFile</span>(path))
+  console.<span class="call">log</span>(path, diagnostics.length, <span class="text">"erreur(s)"</span>)
+}</pre><pre class="result">dsn/juin.dsn 4 erreur(s)
+dsn/mai.dsn 1 erreur(s)</pre></div>
+    <div data-example="corriger"><p>corriger.js</p><pre><span class="key">import</span> { readFile, writeFile } <span class="key">from</span> <span class="text">"node:fs/promises"</span>
+<span class="key">import</span> { load } <span class="key">from</span> <span class="text">"dsn-validator"</span>
+
+<span class="key">const</span> validator = <span class="key">await</span> <span class="call">load</span>()
+
+<span class="key">const</span> { output, changes, diagnostics } = validator.<span class="call">fix</span>(<span class="key">await</span> <span class="call">readFile</span>(<span class="text">"juin.dsn"</span>))
+<span class="key">await</span> <span class="call">writeFile</span>(<span class="text">"juin.dsn"</span>, output)
+
+console.<span class="call">log</span>(changes.length, <span class="text">"ligne(s) corrigée(s)"</span>)
+console.<span class="call">log</span>(diagnostics.length, <span class="text">"erreur(s) restante(s)"</span>)</pre><pre class="result">1 ligne(s) corrigée(s)
+0 erreur(s) restante(s)</pre></div>
+    <div data-example="serveur"><p>serveur.js</p><pre><span class="key">import</span> { load } <span class="key">from</span> <span class="text">"dsn-validator"</span>
+
+<span class="key">const</span> validator = <span class="key">await</span> <span class="call">load</span>()
+
+Bun.<span class="call">serve</span>({
+  port: 3000,
+  routes: {
+    <span class="text">"/check"</span>: {
+      POST: <span class="key">async</span> request =&gt; Response.<span class="call">json</span>(validator.<span class="call">check</span>(<span class="key">await</span> request.<span class="call">bytes</span>())),
+    },
+  },
+})</pre><details class="result"><summary>$ curl -s --data-binary @juin.dsn localhost:3000/check | jq</summary><pre>{
+  "outcome": <span class="text">"errors"</span>,
+  "norm": <span class="text">"P26V01"</span>,
+  "notice": <span class="text">"Contrôle partiel. Seul DSN-Val fait foi."</span>,
+  "diagnostics": [
+    {
+      "code": <span class="text">"S90.G00.90.001/CST-11"</span>,
+      "severity": <span class="text">"error"</span>,
+      "line": 38,
+      "field": <span class="text">"S90.G00.90.001"</span>,
+      "name": <span class="text">"Nombre total de rubriques"</span>,
+      "message": <span class="text">"Le nombre de rubriques déclaré ne correspond pas au contenu de l'envoi."</span>
+    }
+  ],
+  "skipped": []
+}</pre></details></div>
+    <div data-example="rubrique"><p>rubrique.js</p><pre><span class="key">import</span> { load } <span class="key">from</span> <span class="text">"dsn-validator"</span>
+
+<span class="key">const</span> validator = <span class="key">await</span> <span class="call">load</span>()
+
+<span class="key">const</span> [{ name, allowed_values, meanings }] = validator.<span class="call">describe</span>(<span class="text">"S21.G00.40.007"</span>)
+
+console.<span class="call">log</span>(name)
+<span class="key">for</span> (<span class="key">const</span> [index, value] <span class="key">of</span> allowed_values.<span class="call">entries</span>()) {
+  console.<span class="call">log</span>(value, meanings[index])
+}</pre><pre class="result">Nature du contrat
+01 Contrat de travail à durée indéterminée de droit privé
+02 Contrat de travail à durée déterminée de droit privé
+…</pre></div>
+    </div>
+    </div>
+    </section>
+
+    <section id="installation">
+    <h2>Installer depuis les sources</h2>
+    <p>Avec Git, <a href="https://mise.jdx.dev/">mise</a> et les <a href="https://github.com/melkir/dsn-validator#install-from-source">outils de compilation</a>, installez la commande puis vérifiez le fichier d’essai.</p>
+    <pre>git clone https://github.com/melkir/dsn-validator.git
+cd dsn-validator
+mise trust &amp;&amp; mise install
+mise run setup
+mise exec -- cargo install --locked --path .
+dsn check tests/cases/valid.dsn</pre>
+    <p>La première installation télécharge les deux archives complètes de DSN‑Val (environ 230 Mo au total). La compilation en extrait les modèles et les tables de référence. Ensuite, la commande fonctionne hors ligne, sans Java ni Docker.</p>
+    </section>
+
+    <section id="garanties">
+    <h2>À savoir</h2>
+    <div class="facts">
+    <div><h3>Les mêmes réponses que DSN‑Val</h3><p>Résultats identiques sur 541 fichiers d’essai, pour 2026 et 2027.</p></div>
+    <div><h3>Vos fichiers restent chez vous</h3><p>Seul un agent IA en partage des lignes, si vous l’acceptez.</p></div>
+    <div><h3>Un contrôle partiel</h3><p>Seul DSN‑Val fait foi, même sans erreur ici.</p></div>
+    </div>
+    </section>
+    </main>
+    <footer>Projet indépendant, ni édité ni approuvé par la Cnav ou le GIP-MDS. Les exemples sont inventés.
+    <p><a href="https://github.com/melkir/dsn-validator">Code source sur GitHub</a> · Licences des polices <a href="./andika.txt">Andika</a> et <a href="./sometype-mono.txt">Sometype Mono</a></p></footer>
+  </body>
+</html>

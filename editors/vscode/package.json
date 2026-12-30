@@ -1,0 +1,39 @@
+{
+  "name": "dsn-validator",
+  "displayName": "DSN",
+  "publisher": "dsn-validator",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Contrôle des déclarations DSN pendant la saisie, hors ligne et partiel",
+  "license": "MIT",
+  "categories": ["Linters", "Programming Languages"],
+  "engines": { "vscode": "^1.91.0" },
+  "main": "./extension.js",
+  "activationEvents": ["onLanguage:dsn"],
+  "extensionKind": ["workspace"],
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": true },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "languages": [{ "id": "dsn", "aliases": ["DSN"], "extensions": [".dsn"] }],
+    "grammars": [{ "language": "dsn", "scopeName": "source.dsn", "path": "./dsn.tmLanguage.json" }],
+    "configuration": {
+      "title": "DSN",
+      "properties": {
+        "dsn.path": {
+          "type": "string",
+          "default": "dsn",
+          "scope": "machine",
+          "description": "Commande dsn, ou son chemin complet."
+        }
+      }
+    },
+    "configurationDefaults": {
+      "[dsn]": {
+        "files.encoding": "iso88591",
+        "editor.quickSuggestions": { "strings": "on" }
+      }
+    }
+  }
+}

@@ -1,0 +1,65 @@
+[
+  {
+    "name": "check",
+    "description": "Check a DSN file. Returns errors grouped by rule with their lines, and the corrections that have a single possible answer. No declared value is returned.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {"path": {"type": "string", "description": "Path of the DSN file"}},
+      "required": ["path"]
+    },
+    "annotations": {"readOnlyHint": true, "openWorldHint": false}
+  },
+  {
+    "name": "describe",
+    "description": "Describe a field in the norm of each year that has it: name, format, allowed values and the official message of each of its rules.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {"field": {"type": "string", "description": "Such as S21.G00.30.018"}},
+      "required": ["field"]
+    },
+    "annotations": {"readOnlyHint": true, "openWorldHint": false}
+  },
+  {
+    "name": "show",
+    "description": "Read lines of the declaration. They may hold personal data, so the user must accept first.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {"type": "string", "description": "Path of the DSN file"},
+        "lines": {"type": "array", "items": {"type": "integer", "minimum": 1}, "minItems": 1, "maxItems": 40},
+        "reason": {"type": "string", "description": "Why the values are needed, for the user"}
+      },
+      "required": ["path", "lines", "reason"]
+    },
+    "annotations": {"readOnlyHint": true, "openWorldHint": false}
+  },
+  {
+    "name": "edit",
+    "description": "Ask the user to approve the edits, then correct the file and return what they resolve or break. The approval is not an answer to an open question: if you chose between contradicting lines, ask the user first.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {"type": "string", "description": "Path of the DSN file"},
+        "edits": {
+          "type": "array",
+          "description": "Edits, with line numbers of the original file. Leave it empty to fix stray spaces, values written in another form (34,40 for 34.40) and final totals. Otherwise only these lines change, and the totals if lines are added or removed. `insert` finds the right place in the block that holds `line`.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "action": {"type": "string", "enum": ["replace", "insert", "delete"]},
+              "line": {"type": "integer", "minimum": 1},
+              "field": {
+                "type": "string",
+                "description": "Such as S21.G00.30.018. For replace and delete, the field on that line"
+              },
+              "value": {"type": "string", "description": "New value, for replace and insert"}
+            },
+            "required": ["action", "line", "field"]
+          }
+        }
+      },
+      "required": ["path", "edits"]
+    },
+    "annotations": {"readOnlyHint": false, "destructiveHint": true, "openWorldHint": false}
+  }
+]

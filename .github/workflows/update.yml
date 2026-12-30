@@ -1,0 +1,76 @@
+# Looks for new DSN-Val releases, checks the engine against them and opens a pull request.
+# It never uploads what it builds: the command and the WASM module contain the norm.
+# The repository must allow GitHub Actions to create pull requests.
+name: Update DSN-Val
+
+on:
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency: update
+
+# Also stops when a command before a pipe fails.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+
+      - run: mise run setup
+
+      - name: Look for new releases
+        id: update
+        run: |
+          mise run update | tee "$RUNNER_TEMP/update.txt"
+          if git diff --quiet; then exit; fi
+          branch="update/$(sha256sum reference/SHA256SUMS | cut -c1-12)"
+          # The same update may already wait for a review.
+          if git ls-remote --exit-code origin "refs/heads/$branch"; then exit; fi
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+
+      - name: Compare with the new releases
+        id: verify
+        if: steps.update.outputs.branch
+        continue-on-error: true
+        run: |
+          mise run setup
+          mise run setup:reference
+          mise run verify
+
+      - name: Open a pull request
+        if: steps.update.outputs.branch
+        env:
+          BRANCH: ${{ steps.update.outputs.branch }}
+          RESULT: ${{ steps.verify.outcome }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          {
+            echo "\`mise run verify\`: **$RESULT** ([log]($RUN))"
+            echo
+            echo "Review each changed Java class: the rules in src/java.rs are written by hand."
+            echo
+            echo '```'
+            head -c 50000 "$RUNNER_TEMP/update.txt"
+            echo '```'
+          } > "$RUNNER_TEMP/body.md"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git commit -am "Update DSN-Val"
+          git push origin "$BRANCH"
+          options=()
+          if [ "$RESULT" != success ]; then options+=(--draft); fi
+          gh pr create --title "Update DSN-Val" --body-file "$RUNNER_TEMP/body.md" "${options[@]}"

@@ -1,0 +1,14 @@
+{
+  "scopeName": "source.dsn",
+  "patterns": [
+    {
+      "match": "^\\s*(S\\d{2}\\.G\\d{2}\\.\\d{2}\\.)(\\d{3})\\s*(,)\\s*('.*')?",
+      "captures": {
+        "1": { "name": "entity.name.type.dsn" },
+        "2": { "name": "variable.other.property.dsn" },
+        "3": { "name": "punctuation.separator.dsn" },
+        "4": { "name": "string.quoted.single.dsn" }
+      }
+    }
+  ]
+}

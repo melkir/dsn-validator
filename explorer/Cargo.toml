@@ -1,0 +1,36 @@
+[package]
+name = "dsn-explorer"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+cpui = "=0.4.3"
+dsn-validator = { path = ".." }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "NSApplication",
+    "NSButton",
+    "NSControl",
+    "NSEvent",
+    "NSLayoutConstraint",
+    "NSMenu",
+    "NSMenuItem",
+    "NSResponder",
+    "NSToolbar",
+    "NSView",
+    "NSWindow",
+    "objc2-core-foundation",
+    "std",
+] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSArray", "NSString", "std"] }
+
+[dev-dependencies]
+cpui-test = "=0.4.3"
+tempfile = "3"
+
+[lints]
+workspace = true

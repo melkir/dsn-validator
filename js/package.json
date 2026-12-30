@@ -1,0 +1,16 @@
+{
+  "name": "dsn-validator",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Check French DSN payroll declarations offline",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "browser": { "types": "./index.d.ts", "default": "./index.js" },
+      "default": { "types": "./node.d.ts", "default": "./node.js" }
+    },
+    "./dsn_validator.wasm": "./dsn_validator.wasm"
+  },
+  "files": ["index.js", "index.d.ts", "node.js", "node.d.ts", "dsn_validator.wasm", "LICENSE", "NOTICES.txt", "NOTICES-rust.html"]
+}
