@@ -3,7 +3,9 @@ name: Verify
 on:
   push:
     branches: [main]
+    paths-ignore: ["**/*.md"]
   pull_request:
+    paths-ignore: ["**/*.md"]
 
 permissions:
   contents: read
@@ -23,5 +25,16 @@ jobs:
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
       - run: mise run setup
       - run: mise run setup:reference
+
+      # DSN-Val takes seconds for each file, so keep its reports on the synthetic files. They
+      # depend on the current year.
+      - id: date
+        run: echo "year=$(date -u +%Y)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/reports
+          key: reports-${{ steps.date.outputs.year }}-${{ hashFiles('reference/**', 'tests/cases/**', 'tools/convert.ts') }}
+          restore-keys: reports-${{ steps.date.outputs.year }}-
+
       - run: mise run verify
       - run: mise run web:build

@@ -2,8 +2,8 @@
 
 After [setup](../README.md#install-from-source), use Docker to run DSN-Val for comparison.
 The [verification workflow](../.github/workflows/verify.yml) runs the same checks
-on pushes to `main` and pull requests. Setup keeps the DSN-Val archives in `.cache/` and
-verifies their checksums each time.
+on pushes to `main` and pull requests, unless only Markdown files changed. Setup keeps
+the DSN-Val archives in `.cache/` and verifies their checksums each time.
 
 ```sh
 mise run setup:reference    # build the DSN-Val images
@@ -16,10 +16,15 @@ mise run dsn check FILE     # run the command line from the sources
 `compare` checks that the command line, the WASM module and DSN-Val agree on the
 code, severity, field and line of every error, and on the messages that DSN-Val
 has in French, for each file in `tests/cases`. It also converts each file for
-2026 to the norm of 2027 and compares it again. It keeps the reports of DSN-Val in
-.cache/reports until the end of the year, so only new files take time, about two
-seconds each. `fuzz` prints its seed: `mise run fuzz 40 SEED` makes the same files again,
-in .cache/fuzz. Add a file that differs to `tests/cases`. The container has no network. Never use real declarations.
+2026 to the norm of 2027 and compares it again.
+
+DSN-Val takes a few seconds for each file, in one container for each CPU of Docker. Its
+reports stay in .cache/reports until the end of the year, so only new files take time, and
+Docker is not needed if every report is there. GitHub also keeps them between runs.
+
+`fuzz` prints its seed: `mise run fuzz 40 SEED` makes the same files again,
+in .cache/fuzz. Add a file that differs to `tests/cases`. The container has no network.
+Never use real declarations.
 
 To use another Docker engine, set `DOCKER_CONTEXT` under `[env]` in the untracked
 mise.local.toml.
