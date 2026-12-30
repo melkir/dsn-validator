@@ -72,12 +72,29 @@ See [its README](editors/vscode/README.md) for the settings. Another editor must
 ## Use it from a program
 
 `mise run package` builds a [JavaScript package](js/README.md) in dist/ for Node, Bun, Deno
-and browsers. In Rust:
+and browsers.
+
+In Rust, point to your clone of this repository, after `mise run setup`:
+
+```toml
+dsn-validator = { path = "../dsn-validator" }
+```
 
 ```rust
-let norm = Norm::of(&declaration); // the one that it names, or the latest
-let report = norm.check(&declaration, 2026); // the current year, for rules on birth dates
-let fixed = norm.fix(&declaration, 2026)?; // what has a single possible answer
+use dsn_validator::Norm;
+
+let declaration = std::fs::read("june.dsn")?; // bytes, as the file is in ISO-8859-1
+let norm = Norm::of(&declaration); // the one that the file names, or the latest
+
+// The current year, for rules on birth dates.
+let report = norm.check(&declaration, 2026);
+for problem in &report.diagnostics {
+    println!("{:?} {}", problem.line, problem.message);
+}
+
+// Correct what has a single possible answer. Nothing is written until you do it.
+let fixed = norm.fix(&declaration, 2026)?;
+std::fs::write("june.dsn", &fixed.output)?;
 ```
 
 ## Development
