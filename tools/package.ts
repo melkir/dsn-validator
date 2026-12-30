@@ -36,8 +36,7 @@ await cp(`${sysroot}/share/doc/rust/COPYRIGHT-library.html`, "dist/NOTICES-rust.
 await cp("target/wasm32-unknown-unknown/dist/dsn_validator.wasm", "dist/dsn_validator.wasm")
 
 // The package works as it will be installed.
-const { load } = await import(`${process.cwd()}/dist/node.js`)
-const validator = await load()
+const validator = await import(`${process.cwd()}/dist/node.js`)
 for (const [file, norm] of [["valid", "P26V01"], ["2027/rights-ok", "P27V01"]]) {
   const report = validator.check(await Bun.file(`tests/cases/${file}.dsn`).bytes())
   if (report.norm !== norm || report.outcome === "not_checked") throw new Error(`The package does not work with ${norm}`)
