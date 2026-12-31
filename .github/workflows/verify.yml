@@ -36,5 +36,35 @@ jobs:
           key: reports-${{ steps.date.outputs.year }}-${{ hashFiles('reference/**', 'tests/cases/**', 'tools/convert.ts') }}
           restore-keys: reports-${{ steps.date.outputs.year }}-
 
+      # The dependencies take most of the build and rarely change.
+      - id: dependencies
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &dependencies |
+            target/debug/build
+            target/release/build
+            target/wasm32-unknown-unknown/debug/build
+            target/wasm32-unknown-unknown/release/build
+          key: dependencies-${{ runner.os }}-${{ hashFiles('mise.toml', '.cargo/config.toml') }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}
+          restore-keys: dependencies-${{ runner.os }}-${{ hashFiles('mise.toml', '.cargo/config.toml') }}-
+
       - run: mise run verify
       - run: mise run web:build
+
+      # Anyone can read the cache of a public repository, so it must not hold what is built from
+      # the norms: remove the output of this workspace, and stop if any is left.
+      - name: Keep only the dependencies
+        id: clean
+        if: github.ref == 'refs/heads/main' && steps.dependencies.outputs.cache-hit != 'true'
+        run: |
+          for profile in dev release; do
+            cargo clean --offline --workspace --profile "$profile"
+            cargo clean --offline --workspace --profile "$profile" --target wasm32-unknown-unknown
+          done
+          left=$(find target -path '*/build/*' \( -iname '*dsn[-_]*' -o -name norms.rs \))
+          if [ -n "$left" ]; then echo "$left"; exit 1; fi
+      - if: steps.clean.outcome == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *dependencies
+          key: ${{ steps.dependencies.outputs.cache-primary-key }}
