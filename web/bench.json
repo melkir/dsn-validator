@@ -8,39 +8,43 @@
     "memory": [
       4,
       482
-    ]
+    ],
+    "reference": "af51cd402398396e"
   },
   {
     "employees": 500,
     "time": [
-      19,
+      18,
       3585
     ],
     "memory": [
-      5,
+      8,
       497
-    ]
+    ],
+    "reference": "a06a04bbd66104c1"
   },
   {
     "employees": 1000,
     "time": [
-      35,
+      32,
       4694
     ],
     "memory": [
       9,
       514
-    ]
+    ],
+    "reference": "8ff2c8c31607aa47"
   },
   {
     "employees": 10000,
     "time": [
-      331,
+      303,
       86826
     ],
     "memory": [
       66,
       807
-    ]
+    ],
+    "reference": "426bb71fa8a26e98"
   }
 ]

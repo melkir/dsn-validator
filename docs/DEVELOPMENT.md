@@ -67,7 +67,9 @@ the pin. No workflow publishes archives or builds of the engine.
 `mise run web` builds the page that presents the project in target/web, and shows it on
 http://127.0.0.1:4173. It is static and does not check files. Its results were
 recorded with the engine. A test checks those of the example, and `mise run bench` writes
-the times in web/bench.json, which the page reads.
+the times in web/bench.json, which the page reads. It uses the saved times of DSN-Val again unless
+the computer, the release or the declarations changed. `mise run bench --all` measures
+everything.
 
 The [Pages workflow](../.github/workflows/pages.yml) publishes it on
 https://melkir.github.io/dsn-validator/ when it changes on `main`.

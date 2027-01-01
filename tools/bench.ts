@@ -1,8 +1,9 @@
 // Time the engine and DSN-Val on valid, made-up declarations, in the same container,
-// and write the results for the landing page.
+// and write the results for the landing page. DSN-Val is slow and does not change, so its
+// saved times are used again unless something that they depend on did, or with --all.
 import { declaration } from "./bench-input.ts"
 import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { cpus, tmpdir } from "node:os"
 import { join } from "node:path"
 import { $ } from "bun"
 import { validator } from "./reference.ts"
@@ -39,6 +40,30 @@ export interface Measure {
   employees: number
   time: [number, number]
   memory: [number, number]
+  /** Identifies what DSN-Val was timed on. */
+  reference: string
+}
+
+const RESULTS = "web/bench.json"
+const saved: Measure[] = process.argv.includes("--all") ? [] : await Bun.file(RESULTS).json()
+const sums = await Bun.file("reference/SHA256SUMS").text()
+const archive = sums.split("\n").find(line => line.includes(release)) ?? release
+
+/** A digest of the computer, the release, the way to run it and the declaration. */
+function referenceOf(input: Uint8Array): string {
+  const hash = new Bun.CryptoHasher("sha256")
+  for (const part of [cpus()[0]?.model ?? "", archive, SCRIPT, input]) hash.update(part).update("\0")
+  return hash.digest("hex").slice(0, 16)
+}
+
+/** The time and memory of DSN-Val, saved or measured. */
+async function official(size: number, reference: string) {
+  const known = saved.find(measure => measure.employees === size && measure.reference === reference)
+  if (known) return { time: known.time[1], memory: known.memory[1] }
+  console.log(`Timing DSN-Val on ${size} employees`)
+  const once = await time("dsn-val", size, 1)
+  const { middle } = size === ONCE ? once : await time("dsn-val", size, RUNS)
+  return { time: middle, memory: once.memory }
 }
 
 async function time(tool: "engine" | "dsn-val", size: number, runs: number) {
@@ -75,12 +100,17 @@ try {
     const again = (performance.now() - start).toFixed(1)
     // One after the other, so that they do not share the processor.
     const [ours, low] = [await time("engine", size, RUNS), await time("engine", size, 1)]
-    const high = await time("dsn-val", size, 1)
-    const official = size === ONCE ? high : await time("dsn-val", size, RUNS)
-    measures.push({ employees: size, time: [ours.middle, official.middle], memory: [low.memory, high.memory] })
+    const reference = referenceOf(input)
+    const theirs = await official(size, reference)
+    measures.push({
+      employees: size,
+      time: [ours.middle, theirs.time],
+      memory: [low.memory, theirs.memory],
+      reference,
+    })
     console.log(measures.at(-1), `${again} ms in WASM once loaded`)
   }
-  await Bun.write("web/bench.json", `${JSON.stringify(measures, null, 2)}\n`)
+  await Bun.write(RESULTS, `${JSON.stringify(measures, null, 2)}\n`)
 } finally {
   await rm(folder, { recursive: true })
 }
