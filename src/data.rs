@@ -80,9 +80,10 @@ fn rule(rule: stored::Rule<'static>) -> Option<Rule> {
         fallback: path(rule.fallback),
         fields: rule.fields.leak(),
         test: match rule.test {
-            stored::Test::Cel { function, operands } => {
-                Test::Cel { run: *FUNCTIONS.get(function)?, operands: list(operands, operand)? }
-            }
+            stored::Test::Compiled { function, operands } => Test::Compiled {
+                run: *FUNCTIONS.get(function)?,
+                operands: list(operands, operand)?,
+            },
             stored::Test::Unique => Test::Unique,
             stored::Test::Native(function) => Test::Native(*NATIVES.get(function)?),
         },

@@ -1,4 +1,4 @@
-//! What the compiled rules call. tools/rules/src/cel.rs explains how CEL names it.
+//! What the compiled rules call. tools/rules/src/rust.rs writes the calls.
 use crate::{
     date,
     id::{Id, id},

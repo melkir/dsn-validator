@@ -296,7 +296,7 @@ impl Checker<'_> {
             return;
         }
         let verdict = match &rule.test {
-            Test::Cel { run, operands } => {
+            Test::Compiled { run, operands } => {
                 let scope = Scope { tree, tables: self.norm.tables, root: owner, year: self.year };
                 let unusable = |operand| self.unusable(tree, owner, subject, operand);
                 match run(&scope) {

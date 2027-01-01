@@ -126,8 +126,8 @@ pub struct Path {
 
 #[derive(Clone, Deserialize, Eq, Hash, PartialEq, Serialize)]
 pub enum Test {
-    /// A function compiled from CEL.
-    Cel {
+    /// A function that the build writes.
+    Compiled {
         function: usize,
         /// Fields whose unusable values silence the rule.
         operands: Vec<Operand>,

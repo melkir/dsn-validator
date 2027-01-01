@@ -31,17 +31,16 @@ do not prove parity on every declaration.
 - **One engine for both years.** Each file names its norm. Both are in the program, and
   what they share is there once. `Edition` marks the few places where
   the validators themselves behave differently.
-- **Compile the rules.** The build turns the official norms into CEL, then into Rust.
+- **Compile the rules.** The build turns the official norms into Rust.
   The interpreter needed the 8 MB of each norm at run time and took most of a normal
   check to read them. Now a small file takes 3 ms instead of 36, in 5 MB of memory
   instead of 32, and nothing has to be installed. Whole files are otherwise about 10%
   faster. The WASM module grew from 0.50 to 0.75 MB compressed. A new release needs a
   new build.
-- **CEL between the norm and Rust.** It is a public language that people can read, and
-  the only input of the code generator, so rules could one day be written in it
-  instead of read from the norm. Two things differ from standard CEL to
-  reproduce DSN-Val: a comparison with an absent value is false, and an unusable value
-  skips the rule. A CEL interpreter is not in the program.
+- **No language between the norm and Rust.** The build wrote each condition in CEL, a public
+  language, then read it back. Nobody wrote rules in it: the official files stay the source, so
+  that a new release brings its changes by itself, and so that the repository holds none of them.
+  Without this step, the same functions need less than half of the code and 17 fewer crates.
 - **Fast enough.** `mise run bench` finds it 130 to 380 times faster than DSN-Val, from 100 to
   10,000 employees. The last size takes 0.3 s instead of 87, and more memory for Java
   does not help.

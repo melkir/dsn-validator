@@ -31,10 +31,10 @@ mise.local.toml.
 
 ## How the rules are compiled
 
-`build.rs` calls [tools/rules](../tools/rules), which reads the two official norms, writes
-each condition in [CEL](https://cel.dev), then compiles the CEL into Rust. What the two
+`build.rs` calls [tools/rules](../tools/rules), which reads the two official norms and writes
+each condition in Rust. What the two
 years or several kinds of declaration share is compiled once. The generated file,
-`norms.rs` in the build folder under target/, shows the CEL above each function. Everything else
+`norms.rs` in the build folder under target/, names the rules above each function. Everything else
 in the norm, such as the fields, the messages and the accepted values, goes to `norms.bin` beside
 it, in the [Postcard](https://docs.rs/postcard) format. The types of
 [tools/norms](../tools/norms) define its content for both sides. The program embeds this file and

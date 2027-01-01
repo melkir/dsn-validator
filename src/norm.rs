@@ -163,8 +163,8 @@ pub(crate) struct Path {
 pub(crate) type Condition = fn(&Scope<'_>) -> crate::eval::Result<bool>;
 
 pub(crate) enum Test {
-    /// Compiled from CEL.
-    Cel {
+    /// Compiled from the language of the norm.
+    Compiled {
         run: Condition,
         /// Fields whose unusable values silence the rule.
         operands: &'static [Operand],

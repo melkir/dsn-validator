@@ -1,9 +1,8 @@
 //! Turns the norms of DSN-Val into Rust when the engine is built.
 //!
-//! Each rule goes from the language of the norm to CEL, then to Rust. Everything that
+//! Each rule goes from the language of the norm to Rust. Everything that
 //! two editions or two kinds of declaration share is written once. The result holds
 //! data of the norm, so it must stay out of Git.
-mod cel;
 mod dsl;
 mod emf;
 mod java;
@@ -16,7 +15,7 @@ use anyhow::{Context, Result};
 use dsn_norms as stored;
 use norm::{Active, Block, Blocks, Format, Norm, Operand, Rule, Spec, Test};
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fmt::Write,
     hash::Hash,
 };
@@ -65,27 +64,15 @@ struct Output<'a> {
     patterns: Pool<String>,
     formats: Pool<stored::Format<'a>>,
     specs: Pool<stored::Spec<'a>>,
+    /// The bodies of the functions, and the rules that run each of them.
     functions: Pool<String>,
+    codes: BTreeMap<usize, BTreeSet<&'a str>>,
     /// The functions of src/java.rs that the rules call.
     natives: Pool<String>,
     rules: Pool<stored::Rule<'a>>,
     blocks: Pool<stored::Block<'a>>,
     /// Every field, then every block. Their places are their numbers.
     ids: Vec<String>,
-}
-
-impl rust::Names for Output<'_> {
-    fn table(&mut self, name: &str) -> usize {
-        self.tables.add(name.into())
-    }
-
-    fn pattern(&mut self, source: &str) -> usize {
-        self.patterns.add(format!("Pattern::new({source:?})"))
-    }
-
-    fn id(&self, id: &str) -> Result<usize> {
-        self.ids.iter().position(|known| known == id).with_context(|| format!("unknown {id}"))
-    }
 }
 
 fn texts<'a>(items: impl IntoIterator<Item = &'a String>) -> Vec<&'a str> {
@@ -106,8 +93,14 @@ fn identifiers(norms: &[Norm]) -> Vec<String> {
 }
 
 impl<'a> Output<'a> {
+    /// The number of a field or block.
     fn number(&self, id: &str) -> Result<u16> {
-        Ok(rust::Names::id(self, id)?.try_into()?)
+        let place = self.ids.iter().position(|known| known == id);
+        Ok(place.with_context(|| format!("unknown {id}"))?.try_into()?)
+    }
+
+    fn pattern(&mut self, source: &str) -> usize {
+        self.patterns.add(format!("Pattern::new({source:?})"))
     }
 
     fn path(&self, path: &dsl::Path) -> Result<stored::Path> {
@@ -116,7 +109,7 @@ impl<'a> Output<'a> {
 
     fn format(&mut self, format: &'a Format) -> usize {
         let Format { nature, pattern, min, max, values, meanings, tables } = format;
-        let pattern = pattern.as_ref().map(|source| rust::Names::pattern(self, source));
+        let pattern = pattern.as_ref().map(|source| self.pattern(source));
         let [values, meanings, tables] = [values, meanings, tables].map(texts);
         let (nature, min, max) = (*nature, *min, *max);
         self.formats.add(stored::Format { nature, pattern, min, max, values, meanings, tables })
@@ -127,7 +120,7 @@ impl<'a> Output<'a> {
         Ok(self.specs.add(stored::Spec { number, name, usage: *usage, format }))
     }
 
-    fn test(&mut self, test: &Test) -> Result<stored::Test> {
+    fn test(&mut self, code: &'a str, test: &Test) -> Result<stored::Test> {
         let (expr, operands) = match test {
             Test::Unique => return Ok(stored::Test::Unique),
             Test::Java(function) => {
@@ -135,23 +128,21 @@ impl<'a> Output<'a> {
             }
             Test::Dsl { expr, operands } => (expr, operands),
         };
-        let source = cel::condition(expr, 0);
-        let body = rust::compile(&source, self).with_context(|| source.clone())?;
-        let function = self.functions.add(format!(
-            "// {source}\nfn rule_NUMBER(s: &Scope<'_>) -> Result<bool> {{\n    {body}\n}}\n"
-        ));
+        let body = self.body(expr)?;
+        let function = self.functions.add(body);
+        self.codes.entry(function).or_default().insert(code);
         let operands = operands.iter().map(|operand| {
             Ok(match operand {
                 Operand::Single(at) => stored::Operand::Single(self.path(at)?),
                 Operand::BesideSubject(id) => stored::Operand::BesideSubject(self.number(id)?),
             })
         });
-        Ok(stored::Test::Cel { function, operands: operands.collect::<Result<_>>()? })
+        Ok(stored::Test::Compiled { function, operands: operands.collect::<Result<_>>()? })
     }
 
     fn rule(&mut self, rule: &'a Rule) -> Result<usize> {
         let Rule { code, severity, message, subject, fallback, fields, test } = rule;
-        let test = self.test(test).with_context(|| code.clone())?;
+        let test = self.test(code, test).with_context(|| code.clone())?;
         let (subject, fallback) = (self.path(subject)?, self.path(fallback)?);
         let (severity, fields) = (*severity, texts(fields));
         Ok(self.rules.add(stored::Rule {
@@ -194,7 +185,7 @@ impl<'a> Output<'a> {
 
     /// Everything in a norm except its tables.
     fn norm(&mut self, norm: &'a Norm) -> Result<stored::Edition<'a>> {
-        let allowed = rust::Names::pattern(self, &norm.allowed);
+        let allowed = self.pattern(&norm.allowed);
         let base = self.blocks(&norm.base)?;
         let profiles = norm.profiles.iter().map(|profile| {
             let keys = profile.keys.iter();
@@ -216,7 +207,7 @@ impl Output<'_> {
         let fields = self.ids.iter().filter(|id| id.len() > 10).count();
         writeln!(text, "pub const FIELDS: usize = {fields};")?;
         writeln!(text, "pub const NAMES: [&str; {count}] = {:?};", self.ids)?;
-        let blocks = self.ids.iter().map(|id| rust::Names::id(self, norm::block_of(id)));
+        let blocks = self.ids.iter().map(|id| self.number(norm::block_of(id)));
         let blocks = blocks.collect::<Result<Vec<_>>>()?;
         writeln!(text, "pub static BLOCK_OF: [u16; {count}] = {blocks:?};")?;
         writeln!(text, "pub const RULE_COUNT: usize = {};", self.rules.items.len())?;
@@ -224,8 +215,11 @@ impl Output<'_> {
         text += &array("NATIVES", "java::Rule", &self.natives.items);
         let functions = (0..self.functions.items.len()).map(|number| format!("rule_{number}"));
         text += &array("FUNCTIONS", "Condition", &functions.collect::<Vec<_>>());
-        for (number, function) in self.functions.items.iter().enumerate() {
-            text += &function.replacen("NUMBER", &number.to_string(), 1);
+        for (number, body) in self.functions.items.iter().enumerate() {
+            for code in self.codes.get(&number).into_iter().flatten() {
+                writeln!(text, "// {code}")?;
+            }
+            writeln!(text, "fn rule_{number}(s: &Scope<'_>) -> Result<bool> {{\n    {body}\n}}")?;
         }
         Ok(text)
     }
