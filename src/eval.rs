@@ -3,7 +3,7 @@ use crate::{
     date,
     id::{Id, id},
     norm::{Pattern, Table, compare_numbers, numeric},
-    tree::Tree,
+    tree::{At, Tree},
     values::Predicate,
 };
 use bigdecimal::BigDecimal;
@@ -21,7 +21,7 @@ pub struct Scope<'a> {
     pub tree: &'a Tree<'a>,
     pub tables: &'static [&'static Table],
     /// The block that runs the rule.
-    pub root: usize,
+    pub root: At,
     pub year: i32,
 }
 
@@ -188,12 +188,12 @@ pub fn allocation_period(code: Text<'_>, date: Text<'_>) -> bool {
 }
 
 /// Stop at the first failure so a later unusable value cannot change the verdict.
-pub fn every(rows: &[usize], test: &mut dyn FnMut(usize) -> Result<bool>) -> Result<bool> {
+pub fn every(rows: &[At], test: &mut dyn FnMut(At) -> Result<bool>) -> Result<bool> {
     Ok(!some(rows, &mut |at| Ok(!test(at)?))?)
 }
 
 /// Stop at the first block or field that passes.
-pub fn some(rows: &[usize], test: &mut dyn FnMut(usize) -> Result<bool>) -> Result<bool> {
+pub fn some(rows: &[At], test: &mut dyn FnMut(At) -> Result<bool>) -> Result<bool> {
     for at in rows {
         if test(*at)? {
             return Ok(true);
@@ -205,17 +205,17 @@ pub fn some(rows: &[usize], test: &mut dyn FnMut(usize) -> Result<bool>) -> Resu
 /// The functions that look at the declaration. `up` counts the blocks to climb from
 /// `from` before the search.
 impl<'a> Scope<'a> {
-    pub fn find(&self, from: usize, up: usize, id: Id) -> &'a [usize] {
+    pub fn find(&self, from: At, up: usize, id: Id) -> &'a [At] {
         self.tree.find(from, up, id)
     }
 
-    pub fn present(&self, from: usize, up: usize, id: Id) -> bool {
+    pub fn present(&self, from: At, up: usize, id: Id) -> bool {
         let mut found = self.find(from, up, id).iter();
         found.any(|at| id.is_block() || !self.tree.text(*at).is_empty())
     }
 
     /// A repeated field has no single value.
-    pub fn value(&self, from: usize, up: usize, id: Id) -> Result<Text<'a>> {
+    pub fn value(&self, from: At, up: usize, id: Id) -> Result<Text<'a>> {
         match self.find(from, up, id) {
             [] => Ok(None),
             [at] => Ok(Some(self.tree.text(*at).into())),
@@ -223,12 +223,12 @@ impl<'a> Scope<'a> {
         }
     }
 
-    pub fn first(&self, from: usize, up: usize, id: Id) -> Text<'a> {
+    pub fn first(&self, from: At, up: usize, id: Id) -> Text<'a> {
         self.find(from, up, id).first().map(|at| self.tree.text(*at).into())
     }
 
     /// Sum in file order using binary floating point, then compare the decimal text.
-    pub fn sum(&self, from: usize, up: usize, id: Id) -> Result<Text<'a>> {
+    pub fn sum(&self, from: At, up: usize, id: Id) -> Result<Text<'a>> {
         let amounts = self.find(from, up, id).iter().map(|at| self.tree.text(*at));
         let amounts = amounts.map(|text| double(text).filter(|_| numeric(text)).ok_or(Skipped));
         Ok(Some(amounts.sum::<Result<f64>>()?.to_string().into()))
@@ -247,16 +247,16 @@ impl<'a> Scope<'a> {
 
     /// Whether the block of the rule holds a field other than these.
     pub fn other(&self, known: &[&str]) -> bool {
-        self.tree.block(self.root).iter().any(|field| !known.contains(&field.id))
+        self.tree.ids(self.root).any(|id| !known.contains(&id))
     }
 
     /// Whether one of two declarations replaces the other. The rule that calls this
     /// already compares the two establishments.
-    pub fn replaces(&self, left: &[usize], right: &[usize]) -> bool {
+    pub fn replaces(&self, left: &[At], right: &[At]) -> bool {
         left.first().zip(right.first()).is_some_and(|(a, b)| self.replaced(*a, *b))
     }
 
-    fn replaced(&self, left: usize, right: usize) -> bool {
+    fn replaced(&self, left: At, right: At) -> bool {
         let tree = self.tree;
         let replaces = |declaration| {
             let kind = tree.value(declaration, id!("S20.G00.05.002"));
@@ -266,8 +266,8 @@ impl<'a> Scope<'a> {
             let contracts = tree.within(employee, id!("S21.G00.40")).iter();
             contracts.map(|at| tree.value(*at, id!("S21.G00.40.001"))).collect()
         };
-        let same = |a: &usize, b: &usize| {
-            let identity = |at: usize| tree.value(at, id!("S21.G00.30.001")).map(str::to_lowercase);
+        let same = |a: &At, b: &At| {
+            let identity = |at: At| tree.value(at, id!("S21.G00.30.001")).map(str::to_lowercase);
             let (x, y) = (contracts(*a), contracts(*b));
             let shared = x.iter().any(|start| start.is_some() && y.contains(start));
             identity(*a) == identity(*b) && x.len() == y.len() && (x.is_empty() || shared)
@@ -282,7 +282,7 @@ impl<'a> Scope<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Skipped, days, every, required};
+    use super::{At, Skipped, days, every, required};
 
     #[test]
     fn required_distinguishes_absent_from_empty() {
@@ -302,7 +302,8 @@ mod tests {
 
     #[test]
     fn every_stops_before_a_later_unusable_value() {
-        let result = every(&[1, 2], &mut |at| if at == 1 { Ok(false) } else { Err(Skipped) });
+        let result =
+            every(&[At(1), At(2)], &mut |at| if at == At(1) { Ok(false) } else { Err(Skipped) });
         assert!(matches!(result, Ok(false)));
     }
 }

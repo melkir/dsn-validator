@@ -60,6 +60,8 @@ pub(crate) enum Obstacle {
     UnknownNorm,
     /// It names its norm several times, as several files put together do.
     Joined,
+    /// The positions of its values do not fit.
+    TooLarge,
 }
 
 pub(crate) const UTF8: &str = "Le fichier est en UTF-8, mais une DSN se lit en ISO-8859-1. \
@@ -97,6 +99,7 @@ impl Report {
                 "Déclaration non contrôlée. Le fichier indique plusieurs fois sa version de la \
                  norme, comme plusieurs envois réunis. Contrôlez-les séparément."
             }
+            Obstacle::TooLarge => "Déclaration non contrôlée. Le fichier dépasse 2 Gio.",
         };
         Self::new(Outcome::NotChecked, edition, notice)
     }

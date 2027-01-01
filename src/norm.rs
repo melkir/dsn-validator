@@ -1,26 +1,23 @@
 //! The norms, compiled into the engine by tools/rules.
 use crate::{
     check::ROOT,
-    date,
+    data, date,
     eval::Scope,
     id::{Id, Key},
-    input::{self, Field, decode},
+    input::{self, Field, Texts, decode},
     java,
     report::{Anomaly, Severity},
-    tree::Tree,
+    tree::{At, Tree},
 };
 use regex::Regex;
 use serde::Serialize;
 use std::{cmp::Ordering, sync::OnceLock};
 
-/// The data and the rules of each edition.
+/// The rules of both editions.
 #[expect(clippy::nonminimal_bool, reason = "conditions keep the form that the norm gives them")]
 #[expect(clippy::unnecessary_wraps, reason = "every rule has the same type")]
 mod compiled {
-    use super::{
-        Active, Block, Blocks, Edition, Fields, Format, Id, Nature, Norm, Operand, Path, Pattern,
-        Profile, Rule, Severity, Spec, Table, Test, Usage, java,
-    };
+    use super::{Condition, Id, Pattern, java};
     use crate::{
         eval::{
             Function, Kind, Result, Scope, allocation_period, apply, compare, concat, days, every,
@@ -34,16 +31,9 @@ mod compiled {
     };
 
     include!(concat!(env!("OUT_DIR"), "/norms.rs"));
-
-    /// How many rules both norms have together.
-    pub(crate) const RULE_COUNT: usize = RULES.len();
-
-    pub(super) fn norms() -> &'static [Norm; 2] {
-        &NORMS
-    }
 }
 
-pub(crate) use compiled::{BLOCK_OF, FIELDS, NAMES, RULE_COUNT};
+pub(crate) use compiled::{BLOCK_OF, FIELDS, FUNCTIONS, NAMES, NATIVES, PATTERNS, RULE_COUNT};
 
 /// A yearly version of the norm, from the oldest.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -75,14 +65,14 @@ pub(crate) const DECLARATION: &str = "S20.G00.05";
 
 pub struct Norm {
     pub(crate) edition: Edition,
-    release: &'static str,
+    pub(crate) release: &'static str,
     /// The characters allowed in every value.
     pub(crate) allowed: &'static Pattern,
     pub(crate) tables: &'static [&'static Table],
     /// The norm before the changes that each kind of declaration makes.
     pub(crate) base: Blocks,
     /// Its fields, by number.
-    specs: &'static [Option<&'static Spec>],
+    pub(crate) specs: &'static [Option<&'static Spec>],
     pub(crate) profiles: &'static [Profile],
 }
 
@@ -93,14 +83,14 @@ pub(crate) struct Pattern {
 }
 
 /// The values of a reference table, sorted, one per line.
-pub(crate) struct Table(&'static str);
+pub(crate) struct Table(pub(crate) &'static str);
 
 /// Blocks in the order of their identifiers.
 #[derive(Clone, Copy)]
 pub(crate) struct Blocks {
-    list: &'static [&'static Block],
+    pub(crate) list: &'static [&'static Block],
     /// The same by number.
-    places: &'static [Option<&'static Block>],
+    pub(crate) places: &'static [Option<&'static Block>],
 }
 
 /// Fields in the order of their identifiers.
@@ -109,17 +99,18 @@ pub(crate) struct Fields(pub(crate) &'static [&'static Spec]);
 /// The norm for one kind of declaration.
 pub(crate) struct Profile {
     /// The values that select it, by field.
-    keys: &'static [(&'static str, &'static [&'static str])],
+    pub(crate) keys: &'static [(Id, &'static [&'static str])],
     pub(crate) blocks: Blocks,
 }
 
 pub(crate) struct Block {
     pub(crate) id: &'static str,
+    pub(crate) number: Id,
     pub(crate) name: &'static str,
     pub(crate) parent: &'static str,
     /// The number of the parent, unless it is the file.
     pub(crate) above: Option<Id>,
-    pub(crate) children: &'static [&'static str],
+    pub(crate) children: &'static [Id],
     pub(crate) order: usize,
     pub(crate) min: usize,
     pub(crate) max: Option<usize>,
@@ -173,21 +164,23 @@ pub(crate) struct Rule {
     /// Where to report the absence of the subject.
     pub(crate) fallback: Path,
     /// The fields that it names, if the norm says so.
-    fields: &'static [&'static str],
+    pub(crate) fields: &'static [&'static str],
     pub(crate) test: Test,
 }
 
 /// Fields or blocks: climb from the block that runs the rule, then search below.
 pub(crate) struct Path {
-    up: usize,
-    pub(crate) id: &'static str,
-    number: Id,
+    pub(crate) up: usize,
+    pub(crate) number: Id,
 }
+
+/// What a rule written in the language of the norm becomes.
+pub(crate) type Condition = fn(&Scope<'_>) -> crate::eval::Result<bool>;
 
 pub(crate) enum Test {
     /// Compiled from CEL.
     Cel {
-        run: fn(&Scope<'_>) -> crate::eval::Result<bool>,
+        run: Condition,
         /// Fields whose unusable values silence the rule.
         operands: &'static [Operand],
     },
@@ -201,7 +194,7 @@ pub(crate) enum Test {
 pub(crate) enum Operand {
     Single(Path),
     /// Repeats, so only the occurrence next to the subject counts.
-    BesideSubject(&'static str),
+    BesideSubject(Id),
 }
 
 /// A rule of one profile.
@@ -317,11 +310,11 @@ impl Fields {
 
 impl Path {
     /// The occurrences, from the block that runs the rule.
-    pub(crate) fn all<'a>(&self, tree: &'a Tree<'_>, owner: usize) -> &'a [usize] {
+    pub(crate) fn all<'a>(&self, tree: &'a Tree<'_>, owner: At) -> &'a [At] {
         tree.find(owner, self.up, self.number)
     }
 
-    pub(crate) fn first(&self, tree: &Tree<'_>, owner: usize) -> Option<usize> {
+    pub(crate) fn first(&self, tree: &Tree<'_>, owner: At) -> Option<At> {
         self.all(tree, owner).first().copied()
     }
 }
@@ -394,7 +387,7 @@ impl Format {
 
 impl Norm {
     pub fn get(edition: Edition) -> &'static Self {
-        let [first, last] = compiled::norms();
+        let [first, last] = data::norms();
         match edition {
             Edition::P26V01 => first,
             Edition::P27V01 => last,
@@ -416,11 +409,11 @@ impl Norm {
     }
 
     /// The profile that a declaration header selects.
-    pub(crate) fn profile(&self, header: &[Field<'_>]) -> Option<&'static Profile> {
+    pub(crate) fn profile(&self, texts: &Texts<'_>, header: &[Field]) -> Option<&'static Profile> {
         self.profiles.iter().find(|profile| {
             profile.keys.iter().all(|(id, values)| {
-                let mut fields = header.iter().filter(|field| field.id == *id);
-                fields.any(|field| values.contains(&&*field.value))
+                let mut fields = header.iter().filter(|field| field.number == Some(*id));
+                fields.any(|field| values.contains(&texts.value(field)))
             })
         })
     }
@@ -438,7 +431,8 @@ impl Norm {
     /// The blocks that a block can hold, in their order, or those at the top without a block.
     /// They depend on the declaration that holds it, given by the lines of its header.
     pub fn children(&self, declaration: &[u8], block: Option<&str>) -> Vec<Child> {
-        let profile = self.profile(&input::readable(declaration).0);
+        let (file, _) = input::readable(declaration);
+        let profile = self.profile(&file.texts, &file.fields);
         let blocks = profile.map_or(self.base, |profile| profile.blocks);
         let parent = block.unwrap_or(ROOT);
         let children = blocks.iter().filter(|child| child.parent == parent && !child.forbidden);
@@ -467,7 +461,7 @@ impl Norm {
         let format = spec.format;
         let rules = self.base.iter().flat_map(|block| block.rules);
         let rules = rules.map(|active| active.rule);
-        let rules = rules.filter(|rule| rule.subject.id == spec.id);
+        let rules = rules.filter(|rule| rule.subject.number == spec.number);
         let mut rules: Vec<_> = rules
             .map(|rule| RuleText {
                 code: rule.code,

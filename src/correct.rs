@@ -7,7 +7,7 @@
 use crate::{
     check::TRAILER,
     date,
-    input::{decode, is_utf8, parse},
+    input::{File, decode, is_utf8, parse},
     norm::{DECLARATION, Format, Norm, block_of},
     report::{Diagnostic, Outcome, Report, UTF8},
 };
@@ -519,14 +519,15 @@ impl Norm {
             return None;
         }
         let input = draft.output();
-        let mut fields = parse(&input).unwrap_or_default();
-        self.open(&mut fields);
+        let mut file = parse(&input).unwrap_or_default();
+        self.open(&mut file);
+        let File { fields, texts } = &file;
         let opened = fields.iter().filter(|field| field.opens);
-        let declarations = opened.filter(|field| block_of(field.id) == DECLARATION).count();
+        let declarations = opened.filter(|field| block_of(texts.id(field)) == DECLARATION).count();
         // The lines up to the end of the block that holds the total.
         let lines_to = |number: usize| {
             let own = fields.iter().skip(number).take_while(|field| !field.opens);
-            number + own.take_while(|field| block_of(field.id) == TRAILER).count()
+            number + own.take_while(|field| block_of(texts.id(field)) == TRAILER).count()
         };
         let counted = draft.lines.iter().any(|l| l.before.is_none() || l.after.is_none());
         let allowed = |line: &Line, code: &str| match mode {

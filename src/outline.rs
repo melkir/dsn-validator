@@ -2,7 +2,7 @@
 use crate::{
     input,
     norm::{Norm, block_of},
-    tree::Tree,
+    tree::{At, Tree},
 };
 use std::ops::RangeInclusive;
 
@@ -27,9 +27,9 @@ pub struct Line {
 impl Line {
     /// Read one line in Latin-1, if it is well formed.
     pub fn read(record: &[u8]) -> Option<Self> {
-        let fields = input::parse(record).ok()?;
-        let field = fields.into_iter().next()?;
-        Some(Self { field: field.id.into(), value: field.value.into_owned() })
+        let file = input::parse(record).ok()?;
+        let field = file.fields.first()?;
+        Some(Self { field: file.texts.id(field).into(), value: file.texts.value(field).into() })
     }
 }
 
@@ -37,12 +37,12 @@ impl Norm {
     /// Every block, in file order, even those that a check ignores. A malformed line is with
     /// the block above it, or with the first one.
     pub fn outline(&self, input: &[u8]) -> Vec<Section> {
-        let (mut fields, count) = input::readable(input);
-        self.open(&mut fields);
-        let tree = Tree::new(self.base, fields);
+        let (mut file, count) = input::readable(input);
+        self.open(&mut file);
+        let tree = Tree::new(self.base, file);
         let starts: Vec<_> = tree.blocks().collect();
         let nexts = starts.iter().skip(1).map(|next| tree.line(*next) - 1).chain([count]);
-        let section = |(at, (start, last)): (usize, (&usize, usize))| {
+        let section = |(at, (start, last)): (usize, (&At, usize))| {
             let block = self.base.get(block_of(tree.id(*start)));
             let first = if at == 0 { 1 } else { tree.line(*start) };
             Section {

@@ -42,13 +42,18 @@ do not prove parity on every declaration.
   instead of read from the norm. Two things differ from standard CEL to
   reproduce DSN-Val: a comparison with an absent value is false, and an unusable value
   skips the rule. A CEL interpreter is not in the program.
-- **Fast enough.** `mise run bench` finds it 115 to 415 times faster than DSN-Val, from 100 to
-  10,000 employees. The last size takes 0.4 s instead of 92, and more memory for Java
+- **Fast enough.** `mise run bench` finds it 130 to 380 times faster than DSN-Val, from 100 to
+  10,000 employees. The last size takes 0.3 s instead of 87, and more memory for Java
   does not help.
 - **Numbers instead of texts for the fields.** The build numbers every field and block, so
   that rules compare and look up numbers. A search starts where the last one of the same
   field ended, as checks go through the file in order. Large files take a third of the time
-  that they took with texts, for about 10% more memory.
+  that they took with texts.
+- **Lines that point into the file.** The engine keeps 20 bytes per line and one record per
+  block. Only the values with accents or control characters are copied. 10,000 employees
+  take less than half of the memory that they took with a larger record per line. Checking one
+  employee at a time would save more, but rules look at the whole declaration, so it is not
+  worth the risk at this size.
 - **Read the norm of DSN-Val itself.** The public workbooks have the fields and
   the messages, but not the conditions. The build reads the original file,
   so there is no format of our own to keep in step.

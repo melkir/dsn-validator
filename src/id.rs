@@ -17,14 +17,19 @@ pub(crate) use id;
 
 impl Id {
     pub(crate) fn of(name: &str) -> Option<Self> {
-        let (fields, blocks) = NAMES.split_at_checked(FIELDS)?;
-        let (names, before) = if name.len() == 10 { (blocks, FIELDS) } else { (fields, 0) };
-        let at = names.binary_search(&name).ok()?;
-        (before + at).try_into().ok().map(Self)
+        let (fields, blocks) = KEYS.split_at_checked(FIELDS)?;
+        let (keys, before) = if name.len() == 10 { (blocks, FIELDS) } else { (fields, 0) };
+        let at = before + keys.binary_search(&digits(name)).ok()?;
+        let id = at.try_into().ok().map(Self)?;
+        (id.name() == Some(name)).then_some(id)
     }
 
     pub(crate) fn index(self) -> usize {
         self.0.into()
+    }
+
+    pub(crate) fn name(self) -> Option<&'static str> {
+        NAMES.get(self.index()).copied()
     }
 
     pub(crate) fn is_block(self) -> bool {
@@ -35,6 +40,30 @@ impl Id {
     pub(crate) fn block(self) -> Option<Self> {
         BLOCK_OF.get(self.index()).copied().map(Self)
     }
+}
+
+/// The digits of every name. Comparing them is faster than comparing texts, and every
+/// line of a file looks for its field here.
+static KEYS: [u32; NAMES.len()] = {
+    let mut keys = [0; NAMES.len()];
+    let (mut left, mut names): (&mut [u32], &[&str]) = (&mut keys, &NAMES);
+    while let ([key, others @ ..], [name, rest @ ..]) = (left, names) {
+        *key = digits(name);
+        (left, names) = (others, rest);
+    }
+    keys
+};
+
+/// 210030001 for S21.G00.30.001.
+const fn digits(name: &str) -> u32 {
+    let (mut bytes, mut number) = (name.as_bytes(), 0u32);
+    while let [byte, rest @ ..] = bytes {
+        if byte.is_ascii_digit() {
+            number = number.wrapping_mul(10).wrapping_add((*byte - b'0') as u32);
+        }
+        bytes = rest;
+    }
+    number
 }
 
 /// What `id!` calls. It reads the names one by one, as nothing else can run in a build.

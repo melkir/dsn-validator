@@ -1,6 +1,7 @@
 //! Offline checks for DSN declarations. Reports are always incomplete.
 mod check;
 mod correct;
+mod data;
 mod date;
 mod eval;
 #[cfg(not(target_arch = "wasm32"))]

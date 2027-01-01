@@ -35,10 +35,33 @@ impl Pool {
         })
     }
 
-    fn write(&self, name: &str, kind: &str) -> String {
-        let count = self.items.len();
-        format!("static {name}: [{kind}; {count}] = [\n{},\n];\n", self.items.join(",\n"))
+    /// The items of a list of the data: how many there are, then each of them.
+    fn data(&self) -> String {
+        list(&self.items)
     }
+
+    /// The items as the constants of an array.
+    fn array(&self, name: &str, kind: &str) -> String {
+        let count = self.items.len();
+        format!("pub static {name}: [{kind}; {count}] = [\n{},\n];\n", self.items.join(",\n"))
+    }
+}
+
+/// The norms for the engine. Both hold data of DSN-Val, so they must stay out of Git.
+pub struct Generated {
+    /// The rules in Rust, for src/norm.rs.
+    pub code: String,
+    /// Everything else, for src/data.rs. The compiler takes seconds to check as many
+    /// constants, and no time to embed a text.
+    pub data: String,
+}
+
+/// Values in the order in which src/data.rs reads them. A zero separates them, as the norm
+/// never uses it.
+macro_rules! record {
+    ($($value:expr),+ $(,)?) => {
+        [$($value.to_string()),+].join("\0")
+    };
 }
 
 #[derive(Default)]
@@ -49,6 +72,8 @@ struct Output {
     formats: Pool,
     specs: Pool,
     functions: Pool,
+    /// The functions of src/java.rs that the rules call.
+    natives: Pool,
     rules: Pool,
     blocks: Pool,
     /// Every field, then every block. Their places are their numbers.
@@ -71,7 +96,12 @@ impl rust::Names for Output {
 
 fn list<T: Display>(items: impl IntoIterator<Item = T>) -> String {
     let items: Vec<_> = items.into_iter().map(|item| item.to_string()).collect();
-    format!("&[{}]", items.join(", "))
+    [items.len().to_string()].into_iter().chain(items).collect::<Vec<_>>().join("\0")
+}
+
+/// An empty value stands for nothing.
+fn maybe<T: Display>(value: Option<T>) -> String {
+    value.map_or_else(String::new, |value| value.to_string())
 }
 
 /// The fields of the norms, then their blocks.
@@ -89,41 +119,29 @@ fn identifiers(norms: &[Norm]) -> Vec<String> {
 
 impl Output {
     fn path(&self, path: &dsl::Path) -> Result<String> {
-        let number = rust::Names::id(self, &path.id)?;
-        Ok(format!("Path {{ up: {}, id: {:?}, number: Id({number}) }}", path.up, path.id))
-    }
-
-    /// The place of each block or field by number, or nothing.
-    fn places(&self, kind: &str, found: &HashMap<String, usize>) -> String {
-        let places = self.ids.iter().map(|id| {
-            found.get(id).map_or_else(|| "None".into(), |at| format!("Some(&{kind}[{at}])"))
-        });
-        list(places)
+        Ok(record![path.up, rust::Names::id(self, &path.id)?])
     }
 
     fn format(&mut self, format: &Format) -> usize {
         let Format { nature, pattern, min, max, values, meanings, tables } = format;
         let pattern = pattern.as_ref().map(|source| rust::Names::pattern(self, source));
-        let pattern = pattern.map_or_else(|| "None".into(), |at| format!("Some(&PATTERNS[{at}])"));
-        self.formats.add(format!(
-            "Format {{ nature: Nature::{nature:?}, pattern: {pattern}, min: {min}, max: {max}, \
-             values: &{values:?}, meanings: &{meanings:?}, tables: &{tables:?} }}"
-        ))
+        let [values, meanings, tables] = [values, meanings, tables].map(list);
+        let nature = format!("{nature:?}");
+        self.formats.add(record![nature, maybe(pattern), min, max, values, meanings, tables])
     }
 
     fn spec(&mut self, id: &str, Spec { name, usage, format }: &Spec) -> Result<usize> {
         let format = self.format(format);
         let number = rust::Names::id(self, id)?;
-        Ok(self.specs.add(format!(
-            "Spec {{ id: {id:?}, number: Id({number}), name: {name:?}, usage: Usage::{usage:?}, \
-             format: &FORMATS[{format}] }}"
-        )))
+        Ok(self.specs.add(record![number, name, format!("{usage:?}"), format]))
     }
 
     fn test(&mut self, test: &Test) -> Result<String> {
         let (expr, operands) = match test {
-            Test::Unique => return Ok("Test::Unique".into()),
-            Test::Java(function) => return Ok(format!("Test::Native(java::{function})")),
+            Test::Unique => return Ok("Unique".into()),
+            Test::Java(function) => {
+                return Ok(record!["Native", self.natives.add(format!("java::{function}"))]);
+            }
             Test::Dsl { expr, operands } => (expr, operands),
         };
         let source = cel::condition(expr, 0);
@@ -133,87 +151,89 @@ impl Output {
         ));
         let operands = operands.iter().map(|operand| {
             Ok(match operand {
-                Operand::Single(at) => format!("Operand::Single({})", self.path(at)?),
-                Operand::BesideSubject(id) => format!("Operand::BesideSubject({id:?})"),
+                Operand::Single(at) => record!["Single", self.path(at)?],
+                Operand::BesideSubject(id) => {
+                    record!["BesideSubject", rust::Names::id(self, id)?]
+                }
             })
         });
-        let operands = list(operands.collect::<Result<Vec<_>>>()?);
-        Ok(format!("Test::Cel {{ run: rule_{function}, operands: {operands} }}"))
+        Ok(record!["Cel", function, list(operands.collect::<Result<Vec<_>>>()?)])
     }
 
     fn rule(&mut self, rule: &Rule) -> Result<usize> {
         let Rule { code, severity, message, subject, fallback, fields, test } = rule;
         let test = self.test(test).with_context(|| code.clone())?;
-        let fields: Vec<_> = fields.iter().collect();
-        Ok(self.rules.add(format!(
-            "Rule {{ code: {code:?}, severity: Severity::{severity:?}, message: {message:?}, \
-             subject: {}, fallback: {}, fields: &{fields:?}, test: {test} }}",
-            self.path(subject)?,
-            self.path(fallback)?
-        )))
+        let (subject, fallback) = (self.path(subject)?, self.path(fallback)?);
+        let severity = format!("{severity:?}");
+        let fields = list(fields);
+        Ok(self.rules.add(record![code, severity, message, subject, fallback, fields, test]))
     }
 
     fn block(&mut self, id: &str, block: &Block) -> Result<usize> {
         let Block { name, parent, children, order, min, max, forbidden, fields, rules } = block;
-        let fields: Vec<_> =
-            fields.iter().map(|(id, spec)| self.spec(id, spec)).collect::<Result<_>>()?;
-        let fields = list(fields.iter().map(|at| format!("&SPECS[{at}]")));
-        let rules = rules.iter().map(|Active { rule, if_absent }| {
-            let rule = self.rule(rule)?;
-            Ok(format!("Active {{ rule: &RULES[{rule}], number: {rule}, if_absent: {if_absent} }}"))
-        });
+        let fields = fields.iter().map(|(id, spec)| self.spec(id, spec));
+        let fields = list(fields.collect::<Result<Vec<_>>>()?);
+        let rules =
+            rules.iter().map(|Active { rule, if_absent }| Ok(record![self.rule(rule)?, if_absent]));
         let rules = list(rules.collect::<Result<Vec<_>>>()?);
-        let above = self.ids.iter().position(|id| id == parent);
-        let above = above.map_or_else(|| "None".into(), |at| format!("Some(Id({at}))"));
-        Ok(self.blocks.add(format!(
-            "Block {{ id: {id:?}, above: {above}, name: {name:?}, parent: {parent:?}, \
-             children: &{children:?}, order: {order}, min: {min}, max: {max:?}, forbidden: {forbidden}, \
-             fields: Fields({fields}), rules: {rules} }}"
-        )))
+        let number = rust::Names::id(self, id)?;
+        let parent = maybe(self.ids.iter().position(|id| id == parent));
+        let children = children.iter().map(|id| rust::Names::id(self, id));
+        let children = list(children.collect::<Result<Vec<_>>>()?);
+        let max = maybe(*max);
+        Ok(self.blocks.add(record![
+            number, name, parent, children, order, min, max, forbidden, fields, rules
+        ]))
     }
 
     fn blocks(&mut self, blocks: &Blocks) -> Result<String> {
-        let mut places = HashMap::new();
-        let mut found = Vec::new();
-        for (id, block) in blocks {
-            let at = self.block(id, block)?;
-            places.insert(id.clone(), at);
-            found.push(format!("&BLOCKS[{at}]"));
-        }
-        let places = self.places("BLOCKS", &places);
-        Ok(format!("Blocks {{ list: {}, places: {places} }}", list(found)))
+        let found = blocks.iter().map(|(id, block)| self.block(id, block));
+        Ok(list(found.collect::<Result<Vec<_>>>()?))
     }
 
     /// Everything in a norm except its tables.
     fn norm(&mut self, norm: &Norm) -> Result<String> {
         let allowed = rust::Names::pattern(self, &norm.allowed);
         let base = self.blocks(&norm.base)?;
-        let mut specs = HashMap::new();
-        for block in norm.base.values() {
-            for (id, spec) in &block.fields {
-                specs.insert(id.clone(), self.spec(id, spec)?);
-            }
-        }
-        let specs = self.places("SPECS", &specs);
-        let mut profiles = Vec::new();
-        for profile in &norm.profiles {
-            let keys = profile.keys.iter().map(|(id, values)| format!("({id:?}, &{values:?})"));
-            let blocks = self.blocks(&profile.blocks)?;
-            profiles.push(format!("Profile {{ keys: {}, blocks: {blocks} }}", list(keys)));
-        }
-        Ok(format!(
-            "edition: Edition::{}, release: {:?}, allowed: &PATTERNS[{allowed}], \
-             base: {base}, specs: {specs}, profiles: {}",
-            norm.edition.name,
-            norm.edition.release,
-            list(profiles)
-        ))
+        let profiles = norm.profiles.iter().map(|profile| {
+            let keys = profile.keys.iter();
+            let keys =
+                keys.map(|(id, values)| Ok(record![rust::Names::id(self, id)?, list(values)]));
+            let keys = list(keys.collect::<Result<Vec<_>>>()?);
+            Ok(record![keys, self.blocks(&profile.blocks)?])
+        });
+        let profiles = list(profiles.collect::<Result<Vec<_>>>()?);
+        let Edition { name, release, .. } = norm.edition;
+        Ok(record![name, release, allowed, base, profiles])
     }
 }
 
-/// The Rust source of the norms in the DSN-Val archives, in the order of `EDITIONS`.
-/// src/norm.rs includes it.
-pub fn generate(archives: &[Vec<u8>]) -> Result<String> {
+impl Output {
+    fn code(&self) -> Result<String> {
+        let mut text =
+            String::from("// Generated from the official norms. Never commit or publish it.\n");
+        let count = self.ids.len();
+        let fields = self.ids.iter().filter(|id| id.len() > 10).count();
+        writeln!(text, "pub const FIELDS: usize = {fields};")?;
+        writeln!(text, "pub const NAMES: [&str; {count}] = {:?};", self.ids)?;
+        let blocks = self.ids.iter().map(|id| rust::Names::id(self, norm::block_of(id)));
+        let blocks = blocks.collect::<Result<Vec<_>>>()?;
+        writeln!(text, "pub static BLOCK_OF: [u16; {count}] = {blocks:?};")?;
+        writeln!(text, "pub const RULE_COUNT: usize = {};", self.rules.items.len())?;
+        text += &self.patterns.array("PATTERNS", "Pattern");
+        text += &self.natives.array("NATIVES", "java::Rule");
+        let functions = (0..self.functions.items.len()).map(|number| format!("rule_{number}"));
+        let functions = Pool { items: functions.collect(), ..Pool::default() };
+        text += &functions.array("FUNCTIONS", "Condition");
+        for (number, function) in self.functions.items.iter().enumerate() {
+            text += &function.replacen("NUMBER", &number.to_string(), 1);
+        }
+        Ok(text)
+    }
+}
+
+/// The norms in the DSN-Val archives, in the order of `EDITIONS`.
+pub fn generate(archives: &[Vec<u8>]) -> Result<Generated> {
     let norms = EDITIONS.into_iter().zip(archives).map(|(edition, archive)| {
         Norm::load(edition, archive).with_context(|| format!("in DSN-Val {}", edition.release))
     });
@@ -225,33 +245,13 @@ pub fn generate(archives: &[Vec<u8>]) -> Result<String> {
         let own = output.tables.items.iter().map(|name| {
             let values = norm.tables.get(name).into_iter().flatten();
             let values: Vec<_> = values.map(String::as_str).collect();
-            format!("&TABLES[{}]", tables.add(format!("Table({:?})", values.join("\n"))))
+            tables.add(values.join("\n"))
         });
-        format!("Norm {{ {rest}, tables: {} }}", list(own))
+        record![rest, list(own)]
     });
     let editions: Vec<_> = editions.collect();
-    let mut text =
-        String::from("// Generated from the official norms. Never commit or publish it.\n");
-    let count = output.ids.len();
-    let fields = output.ids.iter().filter(|id| id.len() > 10).count();
-    writeln!(text, "pub const FIELDS: usize = {fields};")?;
-    writeln!(text, "pub const NAMES: [&str; {count}] = {:?};", output.ids)?;
-    let blocks = output.ids.iter().map(|id| rust::Names::id(&output, id.get(..10).unwrap_or(id)));
-    let blocks = list(blocks.collect::<Result<Vec<_>>>()?);
-    writeln!(text, "pub static BLOCK_OF: [u16; {count}] = {};", blocks.trim_start_matches('&'))?;
-    text += &tables.write("TABLES", "Table");
-    for (pool, name, kind) in [
-        (&output.patterns, "PATTERNS", "Pattern"),
-        (&output.formats, "FORMATS", "Format"),
-        (&output.specs, "SPECS", "Spec"),
-        (&output.rules, "RULES", "Rule"),
-        (&output.blocks, "BLOCKS", "Block"),
-    ] {
-        text += &pool.write(name, kind);
-    }
-    for (number, function) in output.functions.items.iter().enumerate() {
-        text += &function.replacen("NUMBER", &number.to_string(), 1);
-    }
-    writeln!(text, "static NORMS: [Norm; {}] = [{}];", editions.len(), editions.join(",\n"))?;
-    Ok(text)
+    let pools = [&tables, &output.formats, &output.specs, &output.rules, &output.blocks];
+    let pools = pools.into_iter().map(Pool::data);
+    let data: Vec<_> = pools.chain(editions).collect();
+    Ok(Generated { code: output.code()?, data: data.join("\0") })
 }
