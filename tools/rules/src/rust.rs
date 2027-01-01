@@ -10,6 +10,8 @@ use cel::{
 pub trait Names {
     fn table(&mut self, name: &str) -> usize;
     fn pattern(&mut self, source: &str) -> usize;
+    /// The number of a field or block.
+    fn id(&self, id: &str) -> Result<usize>;
 }
 
 /// How tightly a condition binds in Rust, from the loosest.
@@ -200,7 +202,7 @@ impl<N: Names> Compiler<'_, N> {
         if name == "up" {
             return Ok(Term::Block(from, up + usize::try_from(argument.integer()?)?));
         }
-        let arguments = format!("{from}, {up}, {:?}", argument.literal()?);
+        let arguments = format!("{from}, {up}, Id({})", self.names.id(&argument.literal()?)?);
         Ok(match name {
             "find" => Term::Rows(arguments),
             "present" => call(format!("s.present({arguments})")),
@@ -338,6 +340,7 @@ fn derived(name: &str, numbers: &[i64]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{Names, compile};
+    use anyhow::{Context, Result};
 
     struct Fixed;
 
@@ -349,24 +352,28 @@ mod tests {
         fn pattern(&mut self, _: &str) -> usize {
             7
         }
+
+        fn id(&self, id: &str) -> Result<usize> {
+            "ABC".find(id).context("unknown field")
+        }
     }
 
     #[test]
     fn conditions_become_typed_calls() {
         for (source, expected) in [
-            (r#"root.up(2).present("A")"#, r#"Ok(s.present(s.root, 2, "A"))"#),
+            (r#"root.up(2).present("A")"#, r"Ok(s.present(s.root, 2, Id(0)))"),
             (
                 r#"number(root.value("A")) <= number("1")"#,
-                r#"compare(Kind::Number, Ordering::is_le, s.value(s.root, 0, "A")?, literal("1"))"#,
+                r#"compare(Kind::Number, Ordering::is_le, s.value(s.root, 0, Id(0))?, literal("1"))"#,
             ),
             (
                 r#"root.find("A").exists(x0, isSiret(x0.first("B")))"#,
-                r#"some(s.find(s.root, 0, "A"), &mut |x0| s.check(values::IS_SIRET, s.first(x0, 0, "B")))"#,
+                r"some(s.find(s.root, 0, Id(0)), &mut |x0| s.check(values::IS_SIRET, s.first(x0, 0, Id(1))))",
             ),
-            (r#"root.first("A") in table("T")"#, r#"Ok(s.listed(4, s.first(s.root, 0, "A")))"#),
+            (r#"root.first("A") in table("T")"#, r"Ok(s.listed(4, s.first(s.root, 0, Id(0))))"),
             (
                 r#"root.first("A").matches("[0-9]")"#,
-                r#"Ok(matches(&PATTERNS[7], s.first(s.root, 0, "A")))"#,
+                r"Ok(matches(&PATTERNS[7], s.first(s.root, 0, Id(0))))",
             ),
         ] {
             assert_eq!(compile(source, &mut Fixed).unwrap(), expected);
@@ -381,9 +388,9 @@ mod tests {
                 source.replace(id, &format!("root.present('{id}')"))
             });
             let code = compile(&source, &mut Fixed).unwrap();
-            blocks
-                .iter()
-                .fold(code, |code, id| code.replace(&format!("s.present(s.root, 0, {id:?})"), id))
+            blocks.iter().enumerate().fold(code, |code, (at, id)| {
+                code.replace(&format!("s.present(s.root, 0, Id({at}))"), id)
+            })
         };
         for (source, expected) in [
             ("(A || B) && C", "Ok((A || B) && C)"),

@@ -5,6 +5,7 @@ mod date;
 mod eval;
 #[cfg(not(target_arch = "wasm32"))]
 mod file;
+mod id;
 mod input;
 mod java;
 mod norm;

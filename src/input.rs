@@ -1,9 +1,13 @@
 //! Lines of a declaration file, read as DSN-Val does.
+use crate::{id::Id, norm::block_of};
 use std::borrow::Cow;
 
 #[derive(Debug, PartialEq)]
 pub struct Field<'a> {
     pub id: &'a str,
+    /// The numbers of the field and of its block, if a norm has them.
+    pub number: Option<Id>,
+    pub block: Option<Id>,
     /// Part of the file, or a copy if it has accents or control characters.
     pub value: Cow<'a, str>,
     pub line: usize,
@@ -72,11 +76,13 @@ fn field(record: &[u8], line: usize) -> Option<Field<'_>> {
     let (id, value) = record.split_at_checked(record.iter().position(|b| *b == b',')?)?;
     let value = value.strip_prefix(b",")?;
     let (tidy_id, tidy_value) = (id.trim_ascii_end(), value.trim_ascii_start());
+    // Nearly every value is printable ASCII.
+    let plain = tidy_value.iter().fold(true, |plain, b| plain & (0x20..0x7f).contains(b));
     let text = match str::from_utf8(tidy_value) {
         Ok(text) if text.is_ascii() => Cow::Borrowed(text),
         _ => Cow::Owned(decode(tidy_value)),
     };
-    let controlled = text.contains(char::is_control);
+    let controlled = !plain && text.contains(char::is_control);
     let untidy = [
         tidy_id != id || tidy_value != value,
         text.starts_with("' ") || text.ends_with(" '"),
@@ -87,8 +93,12 @@ fn field(record: &[u8], line: usize) -> Option<Field<'_>> {
         Cow::Borrowed(text) => Cow::Borrowed(bare(text)?),
         Cow::Owned(text) => Cow::Owned(bare(&text)?.to_string()),
     };
+    let id = str::from_utf8(tidy_id).ok().filter(|id| is_field(id))?;
+    let number = Id::of(id);
     Some(Field {
-        id: str::from_utf8(tidy_id).ok().filter(|id| is_field(id))?,
+        id,
+        number,
+        block: number.and_then(Id::block).or_else(|| Id::of(block_of(id))),
         line,
         opens: false,
         untidy: untidy.into_iter().filter(|found| *found).count(),

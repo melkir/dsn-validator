@@ -1,9 +1,13 @@
 //! Checks a declaration file against the norm.
 use crate::{
     eval::{Scope, Skipped},
+    id::id,
     input::{self, Field, is_utf8, parse},
     java::Verdict,
-    norm::{Active, Block, Blocks, DECLARATION, Edition, Norm, Operand, Test, Usage, block_of},
+    norm::{
+        Active, Block, Blocks, DECLARATION, Edition, Norm, Operand, RULE_COUNT, Test, Usage,
+        block_of,
+    },
     report::{Anomaly, Diagnostic, Obstacle, Outcome, Report, Severity},
     tree::Tree,
 };
@@ -20,22 +24,33 @@ impl Norm {
     pub(crate) fn open(&self, fields: &mut [Field<'_>]) {
         // A block begins when the block changes or the order of its fields
         // resets. Unknown fields do not end one.
-        let mut previous = "";
-        for field in fields.iter_mut().filter(|field| self.field(field.id).is_some()) {
-            field.opens = block_of(previous) != block_of(field.id) || previous >= field.id;
-            previous = field.id;
+        let mut previous = None;
+        for field in fields.iter_mut() {
+            let Some(number) = field.number.filter(|id| self.field(*id).is_some()) else {
+                continue;
+            };
+            let follows = |(id, block)| block == field.block && id < number;
+            field.opens = !previous.is_some_and(follows);
+            previous = Some((number, field.block));
         }
     }
 
     /// Check a file. Birth dates depend on the current year.
     pub fn check(&self, input: &[u8], year: i32) -> Report {
         let report = Report::started(self.edition, is_utf8(input));
-        let mut checker = Checker { norm: self, year, report };
+        let mut checker = Checker {
+            norm: self,
+            year,
+            report,
+            checked: [None; RULE_COUNT],
+            skipped: [None; RULE_COUNT],
+        };
         match parse(input) {
             _ if input.is_empty() => checker.add(Anomaly::EmptyFile, None, Some(1)),
             Err(line) => checker.add(Anomaly::Malformed, None, Some(line)),
             Ok(fields) => {
-                let versions = fields.iter().filter(|field| field.id == "S10.G00.00.006");
+                let version = Some(id!("S10.G00.00.006"));
+                let versions = fields.iter().filter(|field| field.number == version);
                 let versions: Vec<_> = versions.map(|field| &*field.value).collect();
                 let obstacle = match versions[..] {
                     [] => None,
@@ -49,6 +64,8 @@ impl Norm {
             }
         }
         let mut report = checker.report;
+        report.checked.extend(checker.checked.into_iter().flatten());
+        report.skipped.extend(checker.skipped.into_iter().flatten());
         report.diagnostics.sort_by_key(|diagnostic| diagnostic.line);
         if report.diagnostics.iter().any(|d| d.severity == Severity::Error) {
             report.outcome = Outcome::Errors;
@@ -61,6 +78,9 @@ struct Checker<'a> {
     norm: &'a Norm,
     year: i32,
     report: Report,
+    /// The codes of the rules that ran, and of those that could not.
+    checked: [Option<&'static str>; RULE_COUNT],
+    skipped: [Option<&'static str>; RULE_COUNT],
 }
 
 impl<'a> Checker<'a> {
@@ -109,12 +129,13 @@ impl<'a> Checker<'a> {
             }
         }
         let mut blocks = self.norm.base;
+        let declaration = Some(id!(DECLARATION));
         for start in tree.blocks() {
             // Only the declarations have a parent and children in a profile.
-            if block_of(tree.id(start)) == DECLARATION {
+            if tree.kind(start) == declaration {
                 let profile = self.norm.profile(tree.block(start));
                 blocks = profile.map_or(self.norm.base, |profile| profile.blocks);
-            } else if tree.above(start, DECLARATION).is_none() {
+            } else if tree.above(start, declaration).is_none() {
                 blocks = self.norm.base;
             }
             self.block(&tree, start, blocks);
@@ -128,8 +149,8 @@ impl<'a> Checker<'a> {
         let mut detached: Vec<(&str, usize)> = Vec::new();
         fields.retain(|field| {
             let id = block_of(field.id);
-            let block = self.norm.base.get(id);
-            let Some(block) = block.filter(|block| block.fields.get(field.id).is_some()) else {
+            let known = field.number.filter(|id| self.norm.field(*id).is_some());
+            let Some(block) = known.and_then(|id| self.norm.base.get(id.block())) else {
                 self.at(Anomaly::UnknownField, field);
                 return false;
             };
@@ -188,11 +209,10 @@ impl<'a> Checker<'a> {
     }
 
     fn block(&mut self, tree: &Tree<'a>, start: usize, blocks: Blocks) {
-        let id = block_of(tree.id(start));
+        let id = tree.kind(start);
         let Some(block) = blocks.get(id) else { return };
         let parent = tree.parent(start);
-        let forbidden =
-            |at: usize| blocks.get(block_of(tree.id(at))).is_some_and(|block| block.forbidden);
+        let forbidden = |at: usize| blocks.get(tree.kind(at)).is_some_and(|block| block.forbidden);
         // What a forbidden block above silences: excess blocks, and missing content.
         let (covered, complete) = match self.norm.edition {
             Edition::P26V01 => (block.forbidden && parent.is_some_and(forbidden), !block.forbidden),
@@ -224,7 +244,7 @@ impl<'a> Checker<'a> {
         blocks: Blocks,
         complete: bool,
     ) {
-        let order = |at: &usize| blocks.get(block_of(tree.id(*at))).map(|block| block.order);
+        let order = |at: &usize| blocks.get(tree.kind(*at)).map(|block| block.order);
         let mut pairs = tree.children(start).windows(2);
         // DSN-Val reports the first misplaced block under each parent.
         if let Some([_, wrong]) =
@@ -233,7 +253,7 @@ impl<'a> Checker<'a> {
             self.add(Anomaly::Order, Some(tree.id(*wrong)), Some(tree.line(*wrong)));
         }
         let below = block.children.iter().filter(|_| complete);
-        for child in below.filter_map(|id| blocks.get(id)) {
+        for child in below.filter_map(|id| blocks.get(*id)) {
             if tree.within(start, child.id).len() < child.min {
                 let (field, line) = (tree.id(start), tree.line(start));
                 self.add(Anomaly::missing(child), Some(field), Some(line));
@@ -245,7 +265,7 @@ impl<'a> Checker<'a> {
         // The norm and a block list their fields in the same order.
         let mut own = tree.block(start).iter().peekable();
         for spec in block.fields.iter() {
-            let Some(field) = own.next_if(|field| field.id == spec.id) else {
+            let Some(field) = own.next_if(|field| field.number == Some(spec.number)) else {
                 if complete && spec.usage == Usage::Mandatory {
                     self.add(Anomaly::Mandatory, Some(spec.id), Some(tree.line(start)));
                 }
@@ -293,10 +313,12 @@ impl<'a> Checker<'a> {
             Test::Native(test) => test(tree, owner),
         };
         let list = match verdict {
-            Verdict::Skip => &mut self.report.skipped,
-            Verdict::Pass | Verdict::Fail(_) | Verdict::Unplaced => &mut self.report.checked,
+            Verdict::Skip => &mut self.skipped,
+            Verdict::Pass | Verdict::Fail(_) | Verdict::Unplaced => &mut self.checked,
         };
-        list.insert(rule.code);
+        if let Some(ran) = list.get_mut(active.number) {
+            *ran = Some(rule.code);
+        }
         let (field, line) = match verdict {
             Verdict::Pass | Verdict::Skip => return,
             Verdict::Fail(at) => (Some(rule.subject.id), Some(tree.line(at))),
@@ -316,7 +338,7 @@ impl<'a> Checker<'a> {
         let found = match operand {
             Operand::Single(path) => path.first(tree, owner),
             Operand::BesideSubject(id) => {
-                subject.and_then(|subject| tree.first(tree.start(subject), id))
+                subject.and_then(|subject| tree.first(tree.start(subject), *id))
             }
         };
         found.is_some_and(|at| {

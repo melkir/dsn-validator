@@ -3,6 +3,7 @@ use crate::{
     check::ROOT,
     date,
     eval::Scope,
+    id::{Id, Key},
     input::{self, Field, decode},
     java,
     report::{Anomaly, Severity},
@@ -17,7 +18,7 @@ use std::{cmp::Ordering, sync::OnceLock};
 #[expect(clippy::unnecessary_wraps, reason = "every rule has the same type")]
 mod compiled {
     use super::{
-        Active, Block, Blocks, Edition, Fields, Format, Nature, Norm, Operand, Path, Pattern,
+        Active, Block, Blocks, Edition, Fields, Format, Id, Nature, Norm, Operand, Path, Pattern,
         Profile, Rule, Severity, Spec, Table, Test, Usage, java,
     };
     use crate::{
@@ -34,10 +35,15 @@ mod compiled {
 
     include!(concat!(env!("OUT_DIR"), "/norms.rs"));
 
+    /// How many rules both norms have together.
+    pub(crate) const RULE_COUNT: usize = RULES.len();
+
     pub(super) fn norms() -> &'static [Norm; 2] {
         &NORMS
     }
 }
+
+pub(crate) use compiled::{BLOCK_OF, FIELDS, NAMES, RULE_COUNT};
 
 /// A yearly version of the norm, from the oldest.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -75,6 +81,8 @@ pub struct Norm {
     pub(crate) tables: &'static [&'static Table],
     /// The norm before the changes that each kind of declaration makes.
     pub(crate) base: Blocks,
+    /// Its fields, by number.
+    specs: &'static [Option<&'static Spec>],
     pub(crate) profiles: &'static [Profile],
 }
 
@@ -89,7 +97,11 @@ pub(crate) struct Table(&'static str);
 
 /// Blocks in the order of their identifiers.
 #[derive(Clone, Copy)]
-pub(crate) struct Blocks(pub(crate) &'static [&'static Block]);
+pub(crate) struct Blocks {
+    list: &'static [&'static Block],
+    /// The same by number.
+    places: &'static [Option<&'static Block>],
+}
 
 /// Fields in the order of their identifiers.
 pub(crate) struct Fields(pub(crate) &'static [&'static Spec]);
@@ -105,6 +117,8 @@ pub(crate) struct Block {
     pub(crate) id: &'static str,
     pub(crate) name: &'static str,
     pub(crate) parent: &'static str,
+    /// The number of the parent, unless it is the file.
+    pub(crate) above: Option<Id>,
     pub(crate) children: &'static [&'static str],
     pub(crate) order: usize,
     pub(crate) min: usize,
@@ -116,6 +130,7 @@ pub(crate) struct Block {
 
 pub(crate) struct Spec {
     pub(crate) id: &'static str,
+    pub(crate) number: Id,
     pub(crate) name: &'static str,
     pub(crate) usage: Usage,
     pub(crate) format: &'static Format,
@@ -166,6 +181,7 @@ pub(crate) struct Rule {
 pub(crate) struct Path {
     up: usize,
     pub(crate) id: &'static str,
+    number: Id,
 }
 
 pub(crate) enum Test {
@@ -191,6 +207,8 @@ pub(crate) enum Operand {
 /// A rule of one profile.
 pub(crate) struct Active {
     pub(crate) rule: &'static Rule,
+    /// The place of the rule among all of them.
+    pub(crate) number: usize,
     /// The subject is forbidden, which already covers its presence.
     pub(crate) if_absent: bool,
 }
@@ -278,12 +296,11 @@ impl Table {
 
 impl Blocks {
     pub(crate) fn iter(self) -> impl Iterator<Item = &'static Block> {
-        self.0.iter().copied()
+        self.list.iter().copied()
     }
 
-    pub(crate) fn get(self, id: &str) -> Option<&'static Block> {
-        let at = self.0.binary_search_by_key(&id, |block| block.id).ok()?;
-        self.0.get(at).copied()
+    pub(crate) fn get(self, id: impl Key) -> Option<&'static Block> {
+        self.places.get(id.id()?.index()).copied()?
     }
 }
 
@@ -301,12 +318,33 @@ impl Fields {
 impl Path {
     /// The occurrences, from the block that runs the rule.
     pub(crate) fn all<'a>(&self, tree: &'a Tree<'_>, owner: usize) -> &'a [usize] {
-        tree.find(owner, self.up, self.id)
+        tree.find(owner, self.up, self.number)
     }
 
     pub(crate) fn first(&self, tree: &Tree<'_>, owner: usize) -> Option<usize> {
         self.all(tree, owner).first().copied()
     }
+}
+
+/// The order of two numbers from their digits, or nothing if one is not a number.
+pub(crate) fn compare_numbers(left: &str, right: &str) -> Option<Ordering> {
+    /// The sign, and the digits without the zeros around them.
+    fn parts(text: &str) -> Option<(bool, &str, &str)> {
+        let digits = text.strip_prefix('-').unwrap_or(text);
+        let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
+        let (whole, fraction) = (whole.trim_start_matches('0'), fraction.trim_end_matches('0'));
+        let negative = digits.len() != text.len() && !(whole.is_empty() && fraction.is_empty());
+        numeric(text).then_some((negative, whole, fraction))
+    }
+    let (minus, a, b) = parts(left)?;
+    let (other, x, y) = parts(right)?;
+    let order = (a.len(), a, b).cmp(&(x.len(), x, y));
+    Some(match (minus, other) {
+        (true, false) => Ordering::Less,
+        (false, true) => Ordering::Greater,
+        (true, true) => order.reverse(),
+        (false, false) => order,
+    })
 }
 
 pub(crate) fn numeric(text: &str) -> bool {
@@ -387,8 +425,8 @@ impl Norm {
         })
     }
 
-    pub(crate) fn field(&self, id: &str) -> Option<&'static Spec> {
-        self.base.get(block_of(id))?.fields.get(id)
+    pub(crate) fn field(&self, id: impl Key) -> Option<&'static Spec> {
+        self.specs.get(id.id()?.index()).copied()?
     }
 
     /// The fields of a block and their names, in the order of the norm.
@@ -459,7 +497,30 @@ impl Norm {
 
 #[cfg(test)]
 mod tests {
-    use super::Table;
+    use super::{Table, compare_numbers};
+    use std::cmp::Ordering;
+
+    #[test]
+    fn numbers_compare_by_value() {
+        for (left, right, order) in [
+            ("1", "1.00", Ordering::Equal),
+            ("007", "7", Ordering::Equal),
+            ("-0.00", "0", Ordering::Equal),
+            ("9", "10", Ordering::Less),
+            ("0.5", "0.45", Ordering::Greater),
+            ("0.05", "0.5", Ordering::Less),
+            ("-2", "-1.99", Ordering::Less),
+            ("-1", "0.01", Ordering::Less),
+            ("99999999999999999999.99", "99999999999999999999.98", Ordering::Greater),
+        ] {
+            assert_eq!(compare_numbers(left, right), Some(order), "{left} {right}");
+            assert_eq!(compare_numbers(right, left), Some(order.reverse()), "{right} {left}");
+        }
+        for text in ["", "-", ".5", "1.", "+1", "1e5", "1,5"] {
+            assert_eq!(compare_numbers(text, "1"), None, "{text}");
+            assert_eq!(compare_numbers("1", text), None, "{text}");
+        }
+    }
 
     #[test]
     fn tables_hold_whole_lines() {

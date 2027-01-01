@@ -1,7 +1,8 @@
 //! What the compiled rules call. tools/rules/src/cel.rs explains how CEL names it.
 use crate::{
     date,
-    norm::{Pattern, Table, numeric},
+    id::{Id, id},
+    norm::{Pattern, Table, compare_numbers, numeric},
     tree::Tree,
     values::Predicate,
 };
@@ -67,16 +68,15 @@ fn double(text: &str) -> Option<f64> {
 
 impl Kind {
     fn compare(self, left: &str, right: &str) -> Result<Option<Ordering>> {
-        let dates = |start: &str| {
-            let date = |text| date::parse(&format!("{start}{text}"));
-            Some(date(left)?.cmp(&date(right)?))
-        };
+        let date = |text| date::parse(text).ok_or(Skipped);
+        let month = |text| date::parse(&format!("01{text}"));
         Ok(match self {
-            // Java orders strings by UTF-16 code unit.
-            Self::Text => Some(left.encode_utf16().cmp(right.encode_utf16())),
-            Self::Number => Some(decimal(left)?.cmp(&decimal(right)?)),
-            Self::Date => Some(dates("").ok_or(Skipped)?),
-            Self::Month => dates("01"),
+            // Java compares units of UTF-16. Bytes of UTF-8 have the same order here, as
+            // a declaration is in Latin-1.
+            Self::Text => Some(left.cmp(right)),
+            Self::Number => Some(compare_numbers(left, right).ok_or(Skipped)?),
+            Self::Date => Some(date(left)?.cmp(&date(right)?)),
+            Self::Month => month(left).zip(month(right)).map(|(a, b)| a.cmp(&b)),
             Self::Digits => double(left).zip(double(right)).and_then(|(a, b)| a.partial_cmp(&b)),
         })
     }
@@ -205,17 +205,17 @@ pub fn some(rows: &[usize], test: &mut dyn FnMut(usize) -> Result<bool>) -> Resu
 /// The functions that look at the declaration. `up` counts the blocks to climb from
 /// `from` before the search.
 impl<'a> Scope<'a> {
-    pub fn find(&self, from: usize, up: usize, id: &str) -> &'a [usize] {
+    pub fn find(&self, from: usize, up: usize, id: Id) -> &'a [usize] {
         self.tree.find(from, up, id)
     }
 
-    pub fn present(&self, from: usize, up: usize, id: &str) -> bool {
+    pub fn present(&self, from: usize, up: usize, id: Id) -> bool {
         let mut found = self.find(from, up, id).iter();
-        found.any(|at| id.len() == 10 || !self.tree.text(*at).is_empty())
+        found.any(|at| id.is_block() || !self.tree.text(*at).is_empty())
     }
 
     /// A repeated field has no single value.
-    pub fn value(&self, from: usize, up: usize, id: &str) -> Result<Text<'a>> {
+    pub fn value(&self, from: usize, up: usize, id: Id) -> Result<Text<'a>> {
         match self.find(from, up, id) {
             [] => Ok(None),
             [at] => Ok(Some(self.tree.text(*at).into())),
@@ -223,12 +223,12 @@ impl<'a> Scope<'a> {
         }
     }
 
-    pub fn first(&self, from: usize, up: usize, id: &str) -> Text<'a> {
+    pub fn first(&self, from: usize, up: usize, id: Id) -> Text<'a> {
         self.find(from, up, id).first().map(|at| self.tree.text(*at).into())
     }
 
     /// Sum in file order using binary floating point, then compare the decimal text.
-    pub fn sum(&self, from: usize, up: usize, id: &str) -> Result<Text<'a>> {
+    pub fn sum(&self, from: usize, up: usize, id: Id) -> Result<Text<'a>> {
         let amounts = self.find(from, up, id).iter().map(|at| self.tree.text(*at));
         let amounts = amounts.map(|text| double(text).filter(|_| numeric(text)).ok_or(Skipped));
         Ok(Some(amounts.sum::<Result<f64>>()?.to_string().into()))
@@ -259,21 +259,21 @@ impl<'a> Scope<'a> {
     fn replaced(&self, left: usize, right: usize) -> bool {
         let tree = self.tree;
         let replaces = |declaration| {
-            let kind = tree.value(declaration, "S20.G00.05.002");
+            let kind = tree.value(declaration, id!("S20.G00.05.002"));
             matches!(kind, Some("03" | "04" | "05"))
         };
         let contracts = |employee| -> Vec<_> {
-            let contracts = tree.within(employee, "S21.G00.40").iter();
-            contracts.map(|at| tree.value(*at, "S21.G00.40.001")).collect()
+            let contracts = tree.within(employee, id!("S21.G00.40")).iter();
+            contracts.map(|at| tree.value(*at, id!("S21.G00.40.001"))).collect()
         };
         let same = |a: &usize, b: &usize| {
-            let identity = |at: usize| tree.value(at, "S21.G00.30.001").map(str::to_lowercase);
+            let identity = |at: usize| tree.value(at, id!("S21.G00.30.001")).map(str::to_lowercase);
             let (x, y) = (contracts(*a), contracts(*b));
             let shared = x.iter().any(|start| start.is_some() && y.contains(start));
             identity(*a) == identity(*b) && x.len() == y.len() && (x.is_empty() || shared)
         };
         // With equal employee counts, one matching pair suffices.
-        let [a, b] = [left, right].map(|at| tree.within(at, "S21.G00.30"));
+        let [a, b] = [left, right].map(|at| tree.within(at, id!("S21.G00.30")));
         replaces(left) != replaces(right)
             && a.len() == b.len()
             && (a.is_empty() || a.iter().any(|a| b.iter().any(|b| same(a, b))))
