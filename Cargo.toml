@@ -1,5 +1,5 @@
 [workspace]
-members = ["explorer", "tools/rules"]
+members = ["explorer", "tools/norms", "tools/rules"]
 
 [package]
 name = "dsn-validator"
@@ -22,6 +22,7 @@ crate-type = ["rlib", "cdylib"]
 [dependencies]
 anyhow = "1"
 bigdecimal = { version = "0.4", default-features = false, features = ["std"] }
+dsn-norms = { path = "tools/norms" }
 jiff = { version = "1.1.1", default-features = false, features = ["std"] }
 regex = { version = "1.13.2", default-features = false, features = ["std", "perf"] }
 serde = { version = "1", features = ["derive"] }

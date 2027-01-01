@@ -6,7 +6,8 @@ import { $ } from "bun"
 /** The license texts of the crates compiled into the WASM module. */
 async function notices(): Promise<string> {
   const tree = $`cargo tree --offline --locked --edges normal,no-proc-macro --target wasm32-unknown-unknown --prefix none --no-dedupe --format ${"{p}"}`
-  const crates = new Set((await tree.text()).trim().split("\n").slice(1))
+  // Those of this project show their folder, and have its license.
+  const crates = new Set((await tree.text()).trim().split("\n").filter(crate => !crate.includes(" (")))
   const { CARGO_HOME = `${homedir()}/.cargo` } = process.env
   const registry = `${CARGO_HOME}/registry/src`
   const [index] = await readdir(registry)

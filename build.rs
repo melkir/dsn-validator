@@ -14,5 +14,5 @@ fn main() -> Result<()> {
     let output = PathBuf::from(env::var_os("OUT_DIR").context("no OUT_DIR")?);
     let Generated { code, data } = dsn_rules::generate(&archives)?;
     fs::write(output.join("norms.rs"), code)?;
-    Ok(fs::write(output.join("norms.txt"), data)?)
+    Ok(fs::write(output.join("norms.bin"), data)?)
 }

@@ -1,15 +1,8 @@
 //! What a check found.
 use crate::norm::{Block, Edition};
+pub use dsn_norms::Severity;
 use serde::Serialize;
 use std::{borrow::Cow, collections::BTreeSet};
-
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Severity {
-    /// DSN-Val rejects the declaration.
-    Error,
-    Warning,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]

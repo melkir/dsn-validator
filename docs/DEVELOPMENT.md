@@ -35,9 +35,11 @@ mise.local.toml.
 each condition in [CEL](https://cel.dev), then compiles the CEL into Rust. What the two
 years or several kinds of declaration share is compiled once. The generated file,
 `norms.rs` in the build folder under target/, shows the CEL above each function. Everything else
-in the norm, such as the fields, the messages and the accepted values, goes to `norms.txt` beside
-it. The program embeds this text and [src/data.rs](../src/data.rs) reads it once: as Rust
-constants, it took most of the time of `cargo check`. The engine
+in the norm, such as the fields, the messages and the accepted values, goes to `norms.bin` beside
+it, in the [Postcard](https://docs.rs/postcard) format. The types of
+[tools/norms](../tools/norms) define its content for both sides. The program embeds this file and
+[src/data.rs](../src/data.rs) reads it once: as Rust constants, it took most of the time of
+`cargo check`. The engine
 has no reader for the files of DSN-Val and no interpreter: the rules call the typed functions of
 [src/eval.rs](../src/eval.rs). A function that is missing there stops the build. The rules that
 DSN-Val writes in Java are in [src/java.rs](../src/java.rs).

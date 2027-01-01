@@ -33,6 +33,8 @@ mod compiled {
     include!(concat!(env!("OUT_DIR"), "/norms.rs"));
 }
 
+pub use dsn_norms::{Nature, Usage};
+
 pub(crate) use compiled::{BLOCK_OF, FIELDS, FUNCTIONS, NAMES, NATIVES, PATTERNS, RULE_COUNT};
 
 /// A yearly version of the norm, from the oldest.
@@ -125,23 +127,6 @@ pub(crate) struct Spec {
     pub(crate) name: &'static str,
     pub(crate) usage: Usage,
     pub(crate) format: &'static Format,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
-pub enum Usage {
-    Mandatory,
-    Conditional,
-    Optional,
-    Forbidden,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
-pub enum Nature {
-    Text,
-    Numeric,
-    Date,
-    Enumeration,
-    ExternalReferential,
 }
 
 /// What a value may look like.

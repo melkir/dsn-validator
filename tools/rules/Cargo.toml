@@ -8,6 +8,7 @@ publish = false
 [dependencies]
 anyhow = "1"
 cel = { version = "0.16.1", default-features = false, features = ["parser_pratt"] }
+dsn-norms = { path = "../norms" }
 flate2 = "1.1.11"
 rawzip = "0.5.3"
 regex = { version = "1.13.2", default-features = false, features = ["std", "perf"] }

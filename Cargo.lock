@@ -220,7 +220,7 @@ version = "1.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "76a5cf9d05ffa9c878c447b33b069605e890ebcd36d2761f86367873c2ecaa7f"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -231,7 +231,7 @@ checksum = "2c2d00c1b2d84cef823d89d4da02ad8ff1e76c969e029da990b40f16dc834221"
 dependencies = [
  "anstyle",
  "once_cell_polyfill",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -958,11 +958,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "dsn-norms"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "postcard",
+ "serde",
+]
+
+[[package]]
 name = "dsn-rules"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "cel",
+ "dsn-norms",
  "flate2",
  "rawzip",
  "regex",
@@ -975,6 +985,7 @@ dependencies = [
  "anyhow",
  "bigdecimal",
  "clap",
+ "dsn-norms",
  "dsn-rules",
  "jiff",
  "lsp-server",
@@ -2238,6 +2249,22 @@ checksum = "10ab3eb7f3becc3a1cbc4f2c6f20267996cfc1a6467a873763411b136a122715"
 dependencies = [
  "portable-atomic",
 ]
+
+[[package]]
+name = "postcard"
+version = "2.0.0-rc.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "df8fe7906c91885e7f5805d2e9ea7f2f426ef657cfeb767fefa821cb2cc8dd02"
+dependencies = [
+ "postcard-core",
+ "serde_core",
+]
+
+[[package]]
+name = "postcard-core"
+version = "1.0.0-rc.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5976b46e0b6280ab76dfe4d6c4035a736ce9177991208e78d9aa9da49abab624"
 
 [[package]]
 name = "potential_utf"
