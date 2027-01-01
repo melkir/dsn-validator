@@ -1,6 +1,6 @@
 //! Corrections with the local model. Synthetic values only.
 use dsn_validator::{Correction, Diagnostic, Edit, Edition, Norm, Outcome};
-use std::sync::LazyLock;
+use std::{sync::LazyLock, time::Instant};
 
 static NORM: LazyLock<&Norm> = LazyLock::new(|| Norm::get(Edition::P26V01));
 const VALID: &str = include_str!("cases/valid.dsn");
@@ -71,6 +71,25 @@ fn spaces_and_totals_are_fixed() {
     assert_eq!(correction.changes[1].before.as_deref(), Some("S90.G00.90.001,'12'"));
     assert_eq!(correction.introduced, [] as [dsn_validator::Diagnostic; 0]);
     assert_eq!(correction.outcome, Outcome::NoErrors);
+}
+
+/// The time must follow the size of the file, not its square. It is compared with the time of a
+/// check, as computers differ.
+#[test]
+fn many_lines_are_fixed_quickly() {
+    const LINES: usize = 40_000;
+    let (line, record) = find("S10.G00.02.002");
+    let spaced = record.replace(",'", ", '") + "\n";
+    let input = VALID.replace(&format!("{record}\n"), &spaced.repeat(LINES));
+    let start = Instant::now();
+    NORM.check(input.as_bytes(), 2026);
+    let check = start.elapsed();
+    let start = Instant::now();
+    let correction = NORM.fix(input.as_bytes(), 2026).unwrap();
+    let fix = start.elapsed();
+    let fixed = correction.changes.iter().filter(|c| (line..line + LINES).contains(&c.line));
+    assert_eq!(fixed.count(), LINES);
+    assert!(fix < check * 20, "{fix:?} to fix, {check:?} to check");
 }
 
 #[test]

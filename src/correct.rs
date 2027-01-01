@@ -354,13 +354,14 @@ fn repair(code: &str, record: &str, totals: [usize; 2]) -> Option<(String, &'sta
     }
 }
 
-/// Whether a line kept its problem, or has a malformed value or a new problem.
+/// The lines that kept their problem, or have a malformed value or a new problem.
 /// Then the fix is not the only possible answer: ' 1011990' may stand for
 /// 01011990.
-fn doubtful(line: usize, before: &[Diagnostic], after: &Report) -> bool {
-    let here = |d: &&Diagnostic| d.line == Some(line);
-    let known: HashSet<_> = before.iter().filter(here).map(|d| &d.code).collect();
-    after.diagnostics.iter().filter(here).any(|d| d.fixable() || !known.contains(&d.code))
+fn doubtful(before: &[Diagnostic], after: &Report) -> HashSet<usize> {
+    let known: HashSet<_> = before.iter().map(|d| (d.line, d.code.as_str())).collect();
+    let after = after.diagnostics.iter();
+    let wrong = after.filter(|d| d.fixable() || !known.contains(&(d.line, d.code.as_str())));
+    wrong.filter_map(|d| d.line).collect()
 }
 
 /// Diagnostics by original line, or by a number that no original line has.
@@ -567,7 +568,8 @@ impl Norm {
         }
         let after = self.check(&draft.output(), year);
         let attempted = saved.len();
-        saved.retain(|line, _| doubtful(*line, before, &after));
+        let doubtful = doubtful(before, &after);
+        saved.retain(|line, _| doubtful.contains(line));
         if saved.is_empty() {
             return Some(after);
         }
