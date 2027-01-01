@@ -68,3 +68,6 @@ jobs:
         with:
           path: *dependencies
           key: ${{ steps.dependencies.outputs.cache-primary-key }}
+
+      # After the cache is saved, as the package is built from the norms too.
+      - run: mise run package
