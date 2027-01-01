@@ -11,7 +11,8 @@ dsn show june.dsn S21.G00.51.010   # every line that holds a field
 
 ## Results
 
-Errors come first, then warnings. The same problem is shown once, at its first
+Several files are checked at once, one per core, and reported in order. `--fix` takes them
+one by one. Errors come first, then warnings. The same problem is shown once, at its first
 `file:line:`, with the other lines and sometimes a way to correct it. `--json`
 lists every occurrence. The exit code is the most serious one of all files:
 
