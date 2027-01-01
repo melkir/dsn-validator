@@ -30,13 +30,15 @@ pub struct Field {
 #[derive(Clone, Copy, Debug)]
 enum Source {
     File,
-    /// It has accents or control characters.
+    /// It has accents or control characters, or the file is not UTF-8.
     Copies,
 }
 
 #[derive(Default)]
 pub struct Texts<'a> {
-    input: &'a [u8],
+    /// The whole file, if it is UTF-8 as ASCII is. Checking that once makes each value
+    /// quick to read.
+    input: Option<&'a str>,
     copies: String,
     /// The lines of the fields that no norm has, in order.
     unknown: Vec<(u32, &'a str)>,
@@ -67,13 +69,12 @@ impl Texts<'_> {
     }
 
     pub fn value(&self, field: &Field) -> &str {
-        let bytes = match field.source {
-            Source::File => self.input,
-            Source::Copies => self.copies.as_bytes(),
+        let text = match field.source {
+            Source::File => self.input.unwrap_or_default(),
+            Source::Copies => &self.copies,
         };
         let range = usize::try_from(field.start).ok().zip(usize::try_from(field.length).ok());
-        let value = range.and_then(|(start, length)| bytes.get(start..)?.get(..length));
-        value.and_then(|value| str::from_utf8(value).ok()).unwrap_or_default()
+        range.and_then(|(start, length)| text.get(start..start + length)).unwrap_or_default()
     }
 }
 
@@ -135,7 +136,7 @@ fn lines(input: &[u8]) -> impl Iterator<Item = (usize, usize, &[u8])> {
 
 impl<'a> File<'a> {
     fn new(input: &'a [u8], count: usize) -> Self {
-        let texts = Texts { input, ..Texts::default() };
+        let texts = Texts { input: str::from_utf8(input).ok(), ..Texts::default() };
         Self { fields: Vec::with_capacity(count), texts }
     }
 
@@ -154,7 +155,7 @@ impl<'a> File<'a> {
             tidy_value.starts_with(b"' ") || tidy_value.ends_with(b" '"),
             controlled,
         ];
-        let (source, start, length) = if plain {
+        let (source, start, length) = if plain && self.texts.input.is_some() {
             let bare = tidy_value.strip_prefix(b"'")?.strip_suffix(b"'")?;
             (Source::File, start + record.len() - tidy_value.len() + 1, bare.len())
         } else {
@@ -211,5 +212,18 @@ mod tests {
         assert_eq!(read.collect::<Vec<_>>(), expected);
         assert_eq!(lines, 6);
         assert_eq!(parse(input).err(), Some(2));
+    }
+
+    #[test]
+    fn values_read_the_same_in_utf8_and_latin1() {
+        let values = |input: &[u8]| {
+            let (file, _) = readable(input);
+            file.fields.iter().map(|field| file.texts.value(field).to_string()).collect::<Vec<_>>()
+        };
+        // Each byte is a character, even in UTF-8.
+        let utf8 = "S10.G00.00.001,'a'\nS10.G00.00.002,'é'\nS10.G00.00.003,'b'\n";
+        assert_eq!(values(utf8.as_bytes()), ["a", "Ã©", "b"]);
+        let latin1 = b"S10.G00.00.001,'a'\nS10.G00.00.002,'\xe9'\nS10.G00.00.003,'b'\n";
+        assert_eq!(values(latin1), ["a", "é", "b"]);
     }
 }
