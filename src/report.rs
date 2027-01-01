@@ -57,8 +57,15 @@ pub(crate) enum Obstacle {
     TooLarge,
 }
 
-pub(crate) const UTF8: &str = "Le fichier est en UTF-8, mais une DSN se lit en ISO-8859-1. \
-                               Enregistrez-le avec cet encodage.";
+macro_rules! utf8 {
+    () => {
+        "Le fichier est en UTF-8, mais une DSN se lit en ISO-8859-1. Enregistrez-le avec cet \
+         encodage."
+    };
+}
+
+/// What to do about a file in another encoding.
+pub const UTF8: &str = utf8!();
 
 impl Report {
     fn new(outcome: Outcome, edition: Edition, notice: &'static str) -> Self {
@@ -75,8 +82,7 @@ impl Report {
     /// Without any problem yet.
     pub(crate) fn started(edition: Edition, utf8: bool) -> Self {
         let notice = if utf8 {
-            "Contrôle partiel. Seul DSN-Val fait foi. Le fichier est en UTF-8, mais une DSN se lit \
-             en ISO-8859-1. Enregistrez-le avec cet encodage."
+            concat!("Contrôle partiel. Seul DSN-Val fait foi. ", utf8!())
         } else {
             "Contrôle partiel. Seul DSN-Val fait foi."
         };

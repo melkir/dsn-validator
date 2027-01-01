@@ -101,6 +101,12 @@ struct Row<'a> {
 /// Lines or values listed in one message.
 const LISTED: usize = 12;
 
+/// The first lines, and whether there are more.
+fn listed(lines: &[usize]) -> String {
+    let first: Vec<_> = lines.iter().take(LISTED).map(ToString::to_string).collect();
+    first.join(", ") + if lines.len() > LISTED { "…" } else { "" }
+}
+
 fn year() -> i32 {
     Offset::UTC.to_datetime(Timestamp::now()).year().into()
 }
@@ -241,7 +247,7 @@ fn printable(text: &str) -> String {
 }
 
 /// Each changed line, before and after.
-fn changes(correction: &Correction) -> Result<String> {
+fn changes(correction: &Correction<'_>) -> Result<String> {
     let mut text = String::new();
     for change in &correction.changes {
         writeln!(text, "Ligne {}", change.line)?;
@@ -258,7 +264,7 @@ fn changes(correction: &Correction) -> Result<String> {
 }
 
 /// Everything that a correction changes, for a person to review.
-fn review(correction: &Correction) -> Result<String> {
+fn review(correction: &Correction<'_>) -> Result<String> {
     let mut text = changes(correction)?;
     let lists = [("Résolu", &correction.resolved), ("Nouveau", &correction.introduced)];
     for (title, found) in lists.into_iter().filter(|(_, found)| !found.is_empty()) {
@@ -268,7 +274,7 @@ fn review(correction: &Correction) -> Result<String> {
             writeln!(text, "  ligne {}, {} : {message}", d.line.unwrap_or(1), d.code)?;
         }
     }
-    text += match correction.outcome {
+    text += match correction.corrected().outcome {
         Outcome::Errors => "Il reste des erreurs.",
         Outcome::NoErrors => "Aucune erreur parmi les règles contrôlées.",
         Outcome::NotChecked => "Déclaration non contrôlée.",

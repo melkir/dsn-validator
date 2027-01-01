@@ -1,7 +1,7 @@
 //! Checks a declaration file against the norm.
 use crate::{
     eval::{Scope, Skipped},
-    id::id,
+    id::{Id, id},
     input::{self, Field, File, LARGEST, Texts, is_utf8, parse},
     java::Verdict,
     norm::{
@@ -16,8 +16,6 @@ use std::{collections::HashSet, iter::successors};
 /// The block that holds every declaration.
 pub(crate) const HEADER: &str = "S10.G00.00";
 pub(crate) const TRAILER: &str = "S90.G00.90";
-/// The parent of the first and last blocks of a file.
-pub(crate) const ROOT: &str = "DSN";
 
 impl Norm {
     /// Find where each block opens.
@@ -127,7 +125,7 @@ impl Checker<'_> {
         self.attach(&mut file);
         let tree = Tree::new(self.norm.base, file);
         self.report.checked.extend(Anomaly::CHECKED);
-        for block in self.norm.base.iter().filter(|block| block.parent == ROOT) {
+        for block in self.norm.base.iter().filter(|block| block.parent.is_none()) {
             if tree.all(block.number).len() < block.min {
                 self.add(Anomaly::missing(block), None, None);
             }
@@ -150,11 +148,11 @@ impl Checker<'_> {
     /// reports the last block of each group and ignores all of their fields.
     fn attach(&mut self, file: &mut File<'_>) {
         let File { fields, texts } = file;
-        let mut open = vec![ROOT];
-        let mut detached: Vec<(&str, usize)> = Vec::new();
+        // The file, then the blocks that hold the current one.
+        let mut open = vec![None];
+        let mut detached: Vec<(Option<Id>, &str, usize)> = Vec::new();
         fields.retain(|field| {
             let name = texts.id(field);
-            let id = block_of(name);
             let known = field.number.filter(|id| self.norm.field(*id).is_some());
             let Some(block) = known.and_then(|id| self.norm.base.get(id.block())) else {
                 self.at(Anomaly::UnknownField, texts, field);
@@ -162,24 +160,24 @@ impl Checker<'_> {
             };
             if field.opens {
                 let place = open.iter().rposition(|open| *open == block.parent);
-                let above = detached.iter().rposition(|(id, _)| block_of(id) == block.parent);
+                let above = detached.iter().rposition(|(id, ..)| *id == block.parent);
                 if let (None, Some(above)) = (place, above) {
                     detached.truncate(above + 1);
-                } else if let Some((id, line)) = detached.last().copied() {
-                    self.add(Anomaly::Detached, Some(id), Some(line));
+                } else if let Some((_, name, line)) = detached.last().copied() {
+                    self.add(Anomaly::Detached, Some(name), Some(line));
                     detached.clear();
                 }
                 if let Some(place) = place {
                     open.truncate(place + 1);
-                    open.push(id);
+                    open.push(Some(block.number));
                 } else {
-                    detached.push((name, field.line()));
+                    detached.push((Some(block.number), name, field.line()));
                 }
             }
             detached.is_empty()
         });
-        if let Some((id, line)) = detached.last().copied() {
-            self.add(Anomaly::Detached, Some(id), Some(line));
+        if let Some((_, name, line)) = detached.last().copied() {
+            self.add(Anomaly::Detached, Some(name), Some(line));
         }
         for field in fields {
             for _ in 0..field.untidy {

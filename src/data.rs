@@ -1,7 +1,6 @@
 //! Links the norms that tools/rules stores: places become references, and the rules
 //! find their functions.
 use crate::{
-    check::ROOT,
     id::Id,
     norm::{
         Active, Block, Blocks, Edition, FUNCTIONS, Fields, Format, NAMES, NATIVES, Norm, Operand,
@@ -95,13 +94,12 @@ fn block(
     specs: &'static [Spec],
     rules: &'static [Rule],
 ) -> Option<Block> {
-    let (number, above) = (Id(block.number), block.parent.map(Id));
+    let number = Id(block.number);
     Some(Block {
         id: number.name()?,
         number,
         name: block.name,
-        parent: above.map_or(Some(ROOT), Id::name)?,
-        above,
+        parent: block.parent.map(Id),
         children: list(block.children, |number| Some(Id(number)))?,
         order: block.order,
         min: block.min,

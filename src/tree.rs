@@ -112,7 +112,7 @@ impl<'a> Tree<'a> {
                 homes.push(At::new(home).0);
             }
             let end = At::new(homes.len());
-            let above = kind.and_then(|id| blocks.get(id)).and_then(|block| block.above);
+            let above = kind.and_then(|id| blocks.get(id)).and_then(|block| block.parent);
             let kind_of = |node: &usize| nodes.get(*node).and_then(|node| node.kind);
             let place = open.iter().rposition(|node| above.is_some() && kind_of(node) == above);
             open.truncate(place.map_or(0, |place| place + 1));

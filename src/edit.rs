@@ -1,8 +1,8 @@
 //! Reading and changing lines of a declaration, whose encoding is not the one of a terminal.
-use crate::{LISTED, changes, counted, groups::Advice, read, summary, year};
+use crate::{changes, counted, groups::Advice, listed, read, summary, year};
 use anyhow::{Context, Result, bail, ensure};
 use clap::Args;
-use dsn_validator::{Action, Correction, Edit, Norm, Outcome, replace};
+use dsn_validator::{Action, Correction, Edit, Norm, Outcome, decode, replace};
 use std::{
     fmt::Write as _,
     ops::RangeInclusive,
@@ -89,7 +89,7 @@ fn moved(text: &str) -> Result<(RangeInclusive<usize>, usize)> {
 /// The lines of a file, as text.
 fn lines(input: &[u8]) -> Vec<String> {
     let lines = input.strip_suffix(b"\n").unwrap_or(input).split(|byte| *byte == b'\n');
-    lines.map(|line| line.trim_ascii_end().iter().copied().map(char::from).collect()).collect()
+    lines.map(|line| decode(line.trim_ascii_end())).collect()
 }
 
 fn field(line: &str) -> &str {
@@ -120,9 +120,7 @@ impl Place {
         if let [line] = found[..] {
             return Ok(line);
         }
-        let more = if found.len() > LISTED { "…" } else { "" };
-        let listed: Vec<_> = found.iter().take(LISTED).map(ToString::to_string).collect();
-        bail!("--set change une seule ligne. Choisissez parmi {}{more}", listed.join(", "))
+        bail!("--set change une seule ligne. Choisissez parmi {}", listed(&found))
     }
 }
 
@@ -170,7 +168,7 @@ pub fn show(options: &Show) -> Result<String> {
 }
 
 /// Write a correction to its file, and tell what changed.
-pub fn save(file: &Path, correction: &Correction) -> Result<String> {
+pub fn save(file: &Path, correction: &Correction<'_>) -> Result<String> {
     let count = correction.changes.len();
     if count == 0 {
         return Ok(String::new());
@@ -187,7 +185,7 @@ pub fn edit(file: &Path, edits: Edits) -> Result<(String, Outcome)> {
     let correction = Norm::of(&input).edit(&input, &edits.all(&input)?, year)?;
     let norm = Norm::of(&correction.output);
     let saved = save(file, &correction)?;
-    let remaining = norm.fix_after(correction, year)?;
+    let remaining = norm.fix_after(&correction, year)?;
     let advice = Advice { norm, resolved: &remaining.resolved };
     let left = summary(file, &remaining.report, &advice);
     Ok((saved + &left, remaining.report.outcome))

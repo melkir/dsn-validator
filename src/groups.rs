@@ -1,5 +1,5 @@
 //! Errors for people: one entry for each problem, the most serious first.
-use crate::LISTED;
+use crate::{LISTED, listed};
 use dsn_validator::{Diagnostic, Norm, Severity, describe};
 use std::collections::BTreeMap;
 
@@ -91,10 +91,8 @@ fn others(group: &Group<'_>) -> Option<String> {
         _ => format!("{count} autres fois"),
     };
     let label = if lines.len() == 1 { "ligne" } else { "lignes" };
-    let more = if lines.len() > LISTED { "…" } else { "" };
-    let listed: Vec<_> = lines.iter().take(LISTED).map(ToString::to_string).collect();
-    Some(match listed.as_slice() {
+    Some(match lines.as_slice() {
         [] => format!("{times} sur la même ligne"),
-        _ => format!("{times}, {label} {}{more}", listed.join(", ")),
+        lines => format!("{times}, {label} {}", listed(lines)),
     })
 }

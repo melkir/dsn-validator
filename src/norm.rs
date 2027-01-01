@@ -1,6 +1,5 @@
 //! The norms, compiled into the engine by tools/rules.
 use crate::{
-    check::ROOT,
     data, date,
     eval::Scope,
     id::{Id, Key},
@@ -109,9 +108,8 @@ pub(crate) struct Block {
     pub(crate) id: &'static str,
     pub(crate) number: Id,
     pub(crate) name: &'static str,
-    pub(crate) parent: &'static str,
-    /// The number of the parent, unless it is the file.
-    pub(crate) above: Option<Id>,
+    /// Nothing at the top of the file.
+    pub(crate) parent: Option<Id>,
     pub(crate) children: &'static [Id],
     pub(crate) order: usize,
     pub(crate) min: usize,
@@ -419,8 +417,8 @@ impl Norm {
         let (file, _) = input::readable(declaration);
         let profile = self.profile(&file.texts, &file.fields);
         let blocks = profile.map_or(self.base, |profile| profile.blocks);
-        let parent = block.unwrap_or(ROOT);
-        let children = blocks.iter().filter(|child| child.parent == parent && !child.forbidden);
+        let below = |child: &&Block| child.parent.and_then(Id::name) == block;
+        let children = blocks.iter().filter(below).filter(|child| !child.forbidden);
         let mut children: Vec<_> = children.filter(|child| child.max != Some(0)).collect();
         children.sort_by_key(|child| child.order);
         let child = |child: &Block| {

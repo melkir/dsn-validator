@@ -1,5 +1,5 @@
 //! A declaration to browse, which never changes: an edit makes another one.
-use dsn_validator::{Action, Diagnostic, Edit, Line, Norm, Report, Section, Severity};
+use dsn_validator::{Action, Diagnostic, Edit, Line, Norm, Report, Section, Severity, decode};
 use std::{
     collections::{BTreeMap, BTreeSet},
     iter::successors,
@@ -125,7 +125,7 @@ impl Document {
         let done = self.norm.revise(&self.bytes, self.report.clone(), edits, self.year);
         let done = done.map_err(|error| error.to_string())?;
         let report = done.corrected().clone();
-        let bytes = Arc::new(done.output);
+        let bytes = Arc::new(done.output.into_owned());
         Ok(if Norm::of(&bytes).edition() == self.norm.edition() {
             Self::checked(bytes, report, self.year)
         } else {
@@ -207,7 +207,7 @@ impl Document {
         let bytes = self.bytes_of(&(number..=number)).unwrap_or_default();
         Line::read(bytes).map_or_else(
             || {
-                let text: String = bytes.iter().copied().map(char::from).collect();
+                let text = decode(bytes);
                 Record::Unreadable(text.trim_end_matches(['\r', '\n']).into())
             },
             Record::Field,

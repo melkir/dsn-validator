@@ -15,6 +15,7 @@ use anyhow::{Context, Result, bail, ensure};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, HashSet},
     sync::LazyLock,
 };
@@ -78,14 +79,12 @@ pub struct Change {
 }
 
 #[derive(Debug)]
-pub struct Correction {
+pub struct Correction<'a> {
     /// The report on the original file.
     pub report: Report,
     after: Option<Report>,
-    /// The corrected file, in Latin-1.
-    pub output: Vec<u8>,
-    /// State of the corrected file.
-    pub outcome: Outcome,
+    /// The corrected file, in Latin-1. It is the original one if nothing changed.
+    pub output: Cow<'a, [u8]>,
     pub changes: Vec<Change>,
     /// Diagnostics that disappeared, with their original lines.
     pub resolved: Vec<Diagnostic>,
@@ -93,11 +92,10 @@ pub struct Correction {
     pub introduced: Vec<Diagnostic>,
 }
 
-impl Correction {
-    fn unchanged(input: &[u8], report: Report) -> Self {
+impl<'a> Correction<'a> {
+    fn unchanged(input: &'a [u8], report: Report) -> Self {
         Self {
             output: input.into(),
-            outcome: report.outcome,
             changes: Vec::new(),
             resolved: Vec::new(),
             introduced: Vec::new(),
@@ -207,21 +205,18 @@ impl Draft {
             if let Action::Move { after } = action {
                 known(&self.lines, *after)?;
             }
-            if let Action::Insert { value } = action {
+            if let Action::Insert { value } | Action::Append { value } = action {
                 let field = field.context("un ajout doit nommer sa rubrique")?;
                 let after = Some(record(norm, field, value)?);
+                let new = Line { origin: None, before: None, after, reason: None, edited: true };
+                if matches!(action, Action::Append { .. }) {
+                    moved.entry(*number).or_default().push(new);
+                    continue;
+                }
                 let at = self.place(index, field);
                 let present = self.lines.get(at).is_some_and(|line| line.field() == field);
-                let new = Line { origin: None, before: None, after, reason: None, edited: true };
                 let twice = inserted.entry(at).or_default().insert(field, new).is_some();
                 ensure!(!present && !twice, "{field} existe déjà près de la ligne {number}");
-                continue;
-            }
-            if let Action::Append { value } = action {
-                let field = field.context("un ajout doit nommer sa rubrique")?;
-                let after = Some(record(norm, field, value)?);
-                let new = Line { origin: None, before: None, after, reason: None, edited: true };
-                moved.entry(*number).or_default().push(new);
                 continue;
             }
             let Some(line) = self.lines.get_mut(index) else {
@@ -418,20 +413,20 @@ impl Norm {
     }
 
     /// Make the corrections that need no choice.
-    pub fn fix(&self, input: &[u8], year: i32) -> Result<Correction> {
+    pub fn fix<'a>(&self, input: &'a [u8], year: i32) -> Result<Correction<'a>> {
         self.automatic(input, self.check(input, year), year)
     }
 
     /// Preview remaining automatic fixes after a manual edit, which may change editions.
-    pub fn fix_after(&self, edit: Correction, year: i32) -> Result<Correction> {
-        let report = edit.after.unwrap_or(edit.report);
+    pub fn fix_after<'a>(&self, edit: &'a Correction<'_>, year: i32) -> Result<Correction<'a>> {
+        let report = edit.corrected();
         if report.norm != self.edition().name() {
             return self.fix(&edit.output, year);
         }
-        self.automatic(&edit.output, report, year)
+        self.automatic(&edit.output, report.clone(), year)
     }
 
-    fn automatic(&self, input: &[u8], report: Report, year: i32) -> Result<Correction> {
+    fn automatic<'a>(&self, input: &'a [u8], report: Report, year: i32) -> Result<Correction<'a>> {
         if !report.diagnostics.iter().any(Diagnostic::fixable) {
             return Ok(Correction::unchanged(input, report));
         }
@@ -440,29 +435,29 @@ impl Norm {
 
     /// Apply edits. These lines are also written as the norm expects, and the
     /// totals follow when lines are added or removed. Nothing else changes.
-    pub fn edit(&self, input: &[u8], edits: &[Edit], year: i32) -> Result<Correction> {
+    pub fn edit<'a>(&self, input: &'a [u8], edits: &[Edit], year: i32) -> Result<Correction<'a>> {
         self.revise(input, self.check(input, year), edits, year)
     }
 
     /// Apply edits to a file that this norm already checked, in the same year.
-    pub fn revise(
+    pub fn revise<'a>(
         &self,
-        input: &[u8],
+        input: &'a [u8],
         report: Report,
         edits: &[Edit],
         year: i32,
-    ) -> Result<Correction> {
+    ) -> Result<Correction<'a>> {
         self.compare(input, Mode::Edit(edits), report, year)
     }
 
     /// Correct a file, and compare the diagnostics before and after.
-    fn compare(
+    fn compare<'a>(
         &self,
-        input: &[u8],
+        input: &'a [u8],
         mode: Mode<'_>,
         before: Report,
         year: i32,
-    ) -> Result<Correction> {
+    ) -> Result<Correction<'a>> {
         let mut draft = Draft::new(input);
         let edited = match mode {
             Mode::Automatic | Mode::Edit([]) => None,
@@ -485,7 +480,6 @@ impl Norm {
         let Some(after) = repaired.or(edited) else {
             return Ok(Correction::unchanged(input, before));
         };
-        let outcome = after.outcome;
         let changes = draft.changes();
         let output = draft.output();
         let lines = draft.numbered();
@@ -498,8 +492,7 @@ impl Norm {
         Ok(Correction {
             report: before,
             after: Some(after),
-            output,
-            outcome,
+            output: output.into(),
             changes,
             resolved,
             introduced,

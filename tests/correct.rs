@@ -6,17 +6,18 @@ static NORM: LazyLock<&Norm> = LazyLock::new(|| Norm::get(Edition::P26V01));
 const VALID: &str = include_str!("cases/valid.dsn");
 const NAME: &str = "S10.G00.01.003";
 
-fn run(input: &str, edits: &[Edit]) -> anyhow::Result<Correction> {
-    let bytes: Vec<u8> = input.chars().map(|c| u8::try_from(c).unwrap()).collect();
+/// The input is never freed, as the output may be the same bytes.
+fn run(input: &str, edits: &[Edit]) -> anyhow::Result<Correction<'static>> {
+    let bytes: &[u8] = input.chars().map(|c| u8::try_from(c).unwrap()).collect::<Vec<_>>().leak();
     let correction = match edits {
-        [] => NORM.fix(&bytes, 2026),
-        edits => NORM.edit(&bytes, edits, 2026),
+        [] => NORM.fix(bytes, 2026),
+        edits => NORM.edit(bytes, edits, 2026),
     }?;
     assert_report(&correction);
     Ok(correction)
 }
 
-fn assert_report(correction: &Correction) {
+fn assert_report(correction: &Correction<'_>) {
     let expected = NORM.check(&correction.output, 2026);
     let actual = correction.corrected();
     assert_eq!(actual.outcome, expected.outcome);
@@ -25,7 +26,7 @@ fn assert_report(correction: &Correction) {
     assert_eq!(actual.skipped, expected.skipped);
 }
 
-fn text(correction: &Correction) -> String {
+fn text(correction: &Correction<'_>) -> String {
     correction.output.iter().map(|&b| char::from(b)).collect()
 }
 
@@ -50,7 +51,7 @@ fn a_valid_file_is_returned_unchanged() {
         let correction = run(&input, &[]).unwrap();
         assert_eq!(text(&correction), input);
         assert!(correction.changes.is_empty());
-        assert_eq!(correction.outcome, Outcome::NoErrors);
+        assert_eq!(correction.corrected().outcome, Outcome::NoErrors);
     }
 }
 
@@ -70,7 +71,7 @@ fn spaces_and_totals_are_fixed() {
     assert!(correction.changes.iter().all(|c| c.reason.is_some()));
     assert_eq!(correction.changes[1].before.as_deref(), Some("S90.G00.90.001,'12'"));
     assert_eq!(correction.introduced, [] as [dsn_validator::Diagnostic; 0]);
-    assert_eq!(correction.outcome, Outcome::NoErrors);
+    assert_eq!(correction.corrected().outcome, Outcome::NoErrors);
 }
 
 /// The time must follow the size of the file, not its square. It is compared with the time of a
@@ -103,7 +104,7 @@ fn a_missing_total_does_not_replace_another_line() {
         };
         assert_eq!(fields(&text(&correction)), fields(&input));
         assert_eq!(correction.introduced, [] as [Diagnostic; 0]);
-        assert_eq!(correction.outcome, Outcome::Errors);
+        assert_eq!(correction.corrected().outcome, Outcome::Errors);
     }
 }
 
@@ -115,7 +116,7 @@ fn ambiguous_values_are_left_alone() {
         let correction = run(&input, &[]).unwrap();
         assert_eq!(text(&correction), input);
         assert!(correction.changes.is_empty());
-        assert_eq!(correction.outcome, Outcome::Errors);
+        assert_eq!(correction.corrected().outcome, Outcome::Errors);
     }
 }
 
@@ -149,7 +150,7 @@ fn edits_are_placed_and_totals_follow() {
     let correction = run(VALID, &delete).unwrap();
     assert_eq!(text(&correction), input.replace("'39'", "'38'"));
     assert_eq!(codes(&correction.introduced), ["CST-03"]);
-    assert_eq!(correction.outcome, Outcome::Errors);
+    assert_eq!(correction.corrected().outcome, Outcome::Errors);
 }
 
 #[test]
