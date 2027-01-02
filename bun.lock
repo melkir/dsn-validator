@@ -5,8 +5,8 @@
     "": {
       "name": "dsn-validator-tools",
       "devDependencies": {
-        "@fontsource-variable/sometype-mono": "5.3.1",
-        "@fontsource/andika": "5.3.1",
+        "@fontsource-variable/sometype-mono": "6.0.0",
+        "@fontsource/andika": "6.0.1",
         "@types/bun": "1.5.0",
         "@types/vscode": "1.91.0",
         "oxlint": "1.99.0",
@@ -17,9 +17,9 @@
     },
   },
   "packages": {
-    "@fontsource-variable/sometype-mono": ["@fontsource-variable/sometype-mono@5.3.1", "", {}, "sha512-FUZD3n1Kc8t4C7NYu5hC3m3I2XcQCMeCztfOwoYkRqICB7ovBtoF23LkS3LTVSh7QRZe9UmQHwT+BWVIzOWwWQ=="],
+    "@fontsource-variable/sometype-mono": ["@fontsource-variable/sometype-mono@6.0.0", "", {}, "sha512-sV8pi0n9w2R4rWgFUX0E3o35HA3MT9WpzXwjSJqqYmeu8pVL3c+QkN+abXWN3FFUHZkyrWkleMX4Pj+jRR3riw=="],
 
-    "@fontsource/andika": ["@fontsource/andika@5.3.1", "", {}, "sha512-MDzjKgu+MVnlSEFc2XAsn9Ei29LUkMtrr85j8+uQEP3hD5hA7rkkAWgG29v2u6hiaR39QvntT8pdsj5lz5x8Ug=="],
+    "@fontsource/andika": ["@fontsource/andika@6.0.1", "", {}, "sha512-MpXeTSlZ+aFbUspqXGoL7NHCNwmlpoHuY23arQC0ZnhHiiUU0QjcQ4cm1DYSfxS9glVPvprCDCwUMn6g9pMKoQ=="],
 
     "@isaacs/nonrecursive-glob-match": ["@isaacs/nonrecursive-glob-match@1.1.9", "", {}, "sha512-uXuV6TxU6czn7KUFnzIMwFCv4WJjOQWFViuBHIagewb5IVG4wvziEE6PIecZ68onEFrvfIRFoI1CqsQrKnC3tA=="],
 
