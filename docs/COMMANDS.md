@@ -34,8 +34,8 @@ that first: without `--fix`, nothing is written and these errors are marked.
 
 The engine checks the whole file after the automatic corrections. It keeps them only if
 they remove diagnostics without introducing any, even on other lines. Otherwise it tries
-them in smaller groups, to leave only the ones at fault for review. With many corrections,
-a few others of the same group may be left too. Totals are corrected separately.
+them field by field, then in smaller groups, to leave only the ones at fault for review.
+With many corrections, a few others of the same field may be left too.
 It repeats until another pass would leave the file unchanged.
 
 It prints each line before and after, then the errors that are left, and the exit

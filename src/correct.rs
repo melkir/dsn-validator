@@ -26,7 +26,7 @@ const DECLARATION_TOTAL: &str = "S90.G00.90.002/CST-11";
 /// The codes of a value that does not fit its field.
 const VALUE: &str = "CSL-";
 const AUTOMATIC: [&str; 3] = [SPACES, FIELD_TOTAL, DECLARATION_TOTAL];
-/// How finely fixes that fail together are split. Each part can take two checks of the file.
+/// How finely the fixes of one field are split. Each part can take two checks of the file.
 const PARTS: usize = 16;
 
 /// A change to the original file. Every line number refers to that file, and
@@ -134,6 +134,20 @@ struct Fix {
     original: Line,
     text: String,
     reason: &'static str,
+}
+
+/// How fixes are tried.
+struct Trial<'a> {
+    norm: &'a Norm,
+    year: i32,
+    /// The fixes of one field that are not split any more.
+    least: usize,
+}
+
+impl Trial<'_> {
+    fn check(&self, output: &[u8]) -> Report {
+        self.norm.check(output, self.year)
+    }
 }
 
 struct Draft {
@@ -327,15 +341,14 @@ impl Draft {
         let file = File::parse(norm, &input).unwrap_or_default();
         let counted = self.lines.iter().any(|l| l.before.is_none() || l.after.is_none());
         let lines = self.numbered();
-        let (mut values, mut totals) = (BTreeMap::new(), BTreeMap::new());
+        let mut fixes: BTreeMap<usize, Fix> = BTreeMap::new();
         for d in before {
             let Some(number) = d.line else { continue };
             let Some(line) = lines.get(&number) else { continue };
-            let total = [FIELD_TOTAL, DECLARATION_TOTAL].contains(&d.code.as_str());
+            let total = d.total();
             // The error of a missing total is on the line of another field.
             let own = d.field.as_deref().is_none_or(|field| field == line.field());
-            let fixes = if total { &mut totals } else { &mut values };
-            let earlier = fixes.get(&number).map(|fix: &Fix| fix.text.as_str());
+            let earlier = fixes.get(&number).map(|fix| fix.text.as_str());
             // A value that also has stray spaces may miss a digit.
             let twice = d.code.starts_with(VALUE) && earlier.is_some();
             if !own || twice || !(everywhere || line.edited || counted && total) {
@@ -346,59 +359,78 @@ impl Draft {
                 fixes.insert(number, Fix { number, original: (**line).clone(), text, reason });
             }
         }
-        let mut values: Vec<_> = values.into_values().collect();
-        // Lines of the same field often fail together, so they stay together in the parts.
-        values.sort_by(|a, b| a.original.field().cmp(b.original.field()));
-        let check = |output: &[u8]| norm.check(output, year);
-        let least = values.len().div_ceil(PARTS);
-        let fixed = self.keep(&check, before, values, least);
-        // The totals do not depend on whether the values could be fixed.
-        let left = fixed.as_ref().map_or(before, |report| &report.diagnostics);
-        let totals = self.keep(&check, left, totals.into_values().collect(), 1);
-        totals.or(fixed)
+        let mut fixes: Vec<_> = fixes.values().collect();
+        fixes.sort_by(|a, b| a.original.field().cmp(b.original.field()));
+        let trial = Trial { norm, year, least: fixes.len().div_ceil(PARTS) };
+        self.keep(&trial, before, fixes)
     }
 
-    /// Make the fixes that remove diagnostics without adding any. If they fail together, try each
-    /// half, down to `least` fixes. Returns the new report, or nothing if no fix is kept.
+    /// Make the fixes that remove diagnostics without adding any, in the order of their fields.
+    /// If they fail together, try them in parts. Returns the new report, or nothing if no fix
+    /// is kept.
     fn keep(
         &mut self,
-        check: &impl Fn(&[u8]) -> Report,
+        trial: &Trial<'_>,
         before: &[Diagnostic],
-        mut fixes: Vec<Fix>,
-        least: usize,
+        mut fixes: Vec<&Fix>,
     ) -> Option<Report> {
         if fixes.is_empty() {
             return None;
         }
         self.write(&fixes);
-        let mut after = check(&self.output());
-        // These would fail alone too.
-        let stuck: HashSet<_> =
-            after.diagnostics.iter().filter(|d| d.fixable()).filter_map(|d| d.line).collect();
+        let mut after = trial.check(&self.output());
         let doubtful = doubtful(before, &after);
-        if fixes.iter().any(|fix| doubtful.contains(&fix.number)) {
-            self.restore(fixes.iter().filter(|fix| doubtful.contains(&fix.number)));
+        let (wrong, right): (Vec<_>, Vec<_>) =
+            fixes.iter().partition(|fix| doubtful.contains(&fix.number));
+        if !wrong.is_empty() {
+            self.restore(&wrong);
+            // A value that is still malformed would be so alone too. A total may not.
+            let malformed = |d: &&Diagnostic| d.fixable() && !d.total();
+            let stuck: HashSet<_> =
+                after.diagnostics.iter().filter(malformed).filter_map(|d| d.line).collect();
             fixes.retain(|fix| !stuck.contains(&fix.number));
-            if fixes.is_empty() {
-                return None;
+            if !right.is_empty() {
+                after = trial.check(&self.output());
             }
-            after = check(&self.output());
         }
         // A corrected code can enable a check on a different line.
-        if after.outcome != Outcome::NotChecked && improves(before, &after.diagnostics) {
+        let checked = after.outcome != Outcome::NotChecked;
+        if !right.is_empty() && checked && improves(before, &after.diagnostics) {
             return Some(after);
         }
-        self.restore(&fixes);
-        if fixes.len() <= least {
-            return None;
-        }
-        let right = fixes.split_off(fixes.len() / 2);
-        let first = self.keep(check, before, fixes, least);
-        let left = first.as_ref().map_or(before, |report| &report.diagnostics);
-        self.keep(check, left, right, least).or(first)
+        self.restore(&right);
+        self.split(trial, before, fixes, wrong.is_empty())
     }
 
-    fn write(&mut self, fixes: &[Fix]) {
+    /// Try two parts of fixes that fail together. `all` tells that they failed with each of them
+    /// applied, so that the second part fails too once the first one is.
+    fn split(
+        &mut self,
+        trial: &Trial<'_>,
+        before: &[Diagnostic],
+        mut first: Vec<&Fix>,
+        all: bool,
+    ) -> Option<Report> {
+        let second = first.split_off(middle(&first, trial.least)?);
+        let fixed = self.keep(trial, before, first.clone());
+        let left = fixed.as_ref().map_or(before, |report| &report.diagnostics);
+        let fails = all && self.holds(&first);
+        let rest = if fails {
+            self.split(trial, left, second, all)
+        } else {
+            self.keep(trial, left, second)
+        };
+        rest.or(fixed)
+    }
+
+    /// Whether all of these fixes are made.
+    fn holds(&mut self, fixes: &[&Fix]) -> bool {
+        let lines = self.numbered();
+        let made = |fix: &&Fix| lines.get(&fix.number)?.after.as_ref().map(|t| *t == fix.text);
+        fixes.iter().all(|fix| made(fix) == Some(true))
+    }
+
+    fn write(&mut self, fixes: &[&Fix]) {
         let mut lines = self.numbered();
         for fix in fixes {
             if let Some(line) = lines.get_mut(&fix.number) {
@@ -407,7 +439,7 @@ impl Draft {
         }
     }
 
-    fn restore<'a>(&mut self, fixes: impl IntoIterator<Item = &'a Fix>) {
+    fn restore(&mut self, fixes: &[&Fix]) {
         let mut lines = self.numbered();
         for fix in fixes {
             if let Some(line) = lines.get_mut(&fix.number) {
@@ -415,6 +447,18 @@ impl Draft {
             }
         }
     }
+}
+
+/// Where to split fixes that fail together, if they can be. Lines of the same field often fail
+/// for the same reason, so a field is only split when it is alone.
+fn middle(fixes: &[&Fix], least: usize) -> Option<usize> {
+    let pairs = (1..).zip(fixes.iter().zip(fixes.iter().skip(1)));
+    let fields: Vec<_> = pairs
+        .filter(|(_, (a, b))| a.original.field() != b.original.field())
+        .map(|(at, _)| at)
+        .collect();
+    let half = (fixes.len() > least).then_some(fixes.len() / 2);
+    fields.get(fields.len() / 2).copied().or(half)
 }
 
 /// Whether the diagnostics are strictly fewer, without any new one, counting duplicates.
@@ -552,6 +596,10 @@ impl Diagnostic {
     pub fn unexpected(&self) -> bool {
         ["CV10", "CST-04"].contains(&self.code.as_str())
             || self.message.eq_ignore_ascii_case("Rubrique interdite")
+    }
+
+    fn total(&self) -> bool {
+        [FIELD_TOTAL, DECLARATION_TOTAL].contains(&self.code.as_str())
     }
 
     /// Whether a correction that needs no choice, if the line has one, removes it.
