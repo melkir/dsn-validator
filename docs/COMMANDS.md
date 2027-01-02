@@ -42,6 +42,11 @@ It prints each line before and after, then the errors that are left, and the exi
 code is about those. They need a choice: make it with `dsn edit`, in an editor or with
 an assistant. With `--json`, only the remaining errors are printed.
 
+`dsn check june.dsn --fix --dry-run` prints the same without writing anything. The errors,
+their line numbers and the exit code are those of the corrected file, so use `dsn check`
+alone to know whether the file is valid now. Unlike `dsn check`, it prints declared values.
+`dsn edit` has the same option. It cannot be used with `--json`.
+
 Both `check --fix` and `edit` compare the file with the original bytes just before
 replacing it atomically. If the contents have changed, the command stops. Avoid
 simultaneous writes because another writer can still act between comparison and replacement.

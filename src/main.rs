@@ -5,8 +5,9 @@ mod lsp;
 mod mcp;
 
 use anyhow::{Context, Result, ensure};
-use clap::{Args, Parser, Subcommand};
+use clap::{ArgAction::SetTrue, Args, Parser, Subcommand};
 use dsn_validator::{Correction, Edition, Norm, Outcome, Report, Severity, describe};
+use edit::Mode;
 use groups::{Advice, grouped};
 use jiff::{Timestamp, tz::Offset};
 use serde::Serialize;
@@ -50,6 +51,9 @@ struct Check {
     /// Corriger dans les fichiers ce qui n'a qu'une réponse : espaces, écriture des valeurs, totaux
     #[arg(long)]
     fix: bool,
+    /// Montrer ce que --fix corrigerait, sans rien écrire
+    #[arg(long = "dry-run", requires = "fix", conflicts_with = "json", action = SetTrue, value_parser = edit::mode())]
+    mode: Mode,
     /// Écrire en JSON, avec un rapport par ligne et par fichier contrôlé
     #[arg(long)]
     json: bool,
@@ -74,6 +78,9 @@ Les numéros sont ceux du fichier avant la commande, même avec plusieurs option
         file: PathBuf,
         #[command(flatten)]
         edits: edit::Edits,
+        /// Montrer les modifications et leur contrôle, sans rien écrire
+        #[arg(long = "dry-run", action = SetTrue, value_parser = edit::mode())]
+        mode: Mode,
     },
     /// Décrire une rubrique, comme S21.G00.30.018, et ses règles en JSON, pour chaque norme
     Describe { field: String },
@@ -208,7 +215,8 @@ fn check_one(file: &Path, options: &Check) -> Result<(String, Outcome)> {
         }
         (true, _) => {
             let fixes = norm.correct(&input, report, &[], year)?;
-            (edit::save(file, &input, &fixes)?, fixes.after, Vec::new())
+            let saved = edit::save(file, &input, &fixes, options.mode)?;
+            (saved, fixes.after, Vec::new())
         }
     };
     if options.json {
@@ -254,7 +262,8 @@ fn show(found: Result<(String, Outcome)>) -> io::Result<Status> {
 /// How many files to check at once. Corrections go one by one, so that no file changes
 /// before the previous ones are reported, or twice at once. So does standard input.
 fn at_once(options: &Check) -> usize {
-    if options.fix || options.files.iter().any(|file| file.as_os_str() == "-") {
+    let writes = options.fix && options.mode == Mode::Write;
+    if writes || options.files.iter().any(|file| file.as_os_str() == "-") {
         return 1;
     }
     thread::available_parallelism().map_or(1, NonZero::get)
@@ -342,9 +351,9 @@ fn run(cli: Cli) -> Result<Status> {
             print(&edit::show(&options)?)?;
             Ok(Status::Fine)
         }
-        Command::Edit { file, edits } => {
+        Command::Edit { file, edits, mode } => {
             ensure!(file.as_os_str() != "-", "edit modifie un fichier, pas l'entrée standard");
-            let (text, outcome) = edit::edit(&file, edits)?;
+            let (text, outcome) = edit::edit(&file, edits, mode)?;
             print(&text)?;
             Ok(outcome.into())
         }

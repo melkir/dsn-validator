@@ -26,6 +26,9 @@ fn exit_codes_separate_errors_from_unchecked_files() {
         (&["check", "--json", "tests/cases/valid.dsn", "tests/cases/invalid.dsn"], 1),
         (&["check", "--fix"], 2),
         (&["check", "--fix", "-"], 2),
+        (&["check", "--dry-run", "tests/cases/valid.dsn"], 2),
+        (&["check", "--fix", "--dry-run", "--json", "tests/cases/valid.dsn"], 2),
+        (&["edit", "tests/cases/valid.dsn", "--dry-run"], 2),
         (&["check", "--fix", "missing.dsn"], 2),
         (&["show", "tests/cases/valid.dsn", "2-3"], 0),
         (&["show", "tests/cases/valid.dsn", "99"], 2),
@@ -338,4 +341,23 @@ fn stale_corrections_leave_the_newer_file_alone() {
     let error = dsn_validator::replace_if_unchanged(&path, b"old", b"fixed").unwrap_err();
     assert!(error.to_string().starts_with("le fichier a changé"));
     assert_eq!(std::fs::read(&path).unwrap(), b"new");
+}
+
+#[test]
+fn a_dry_run_shows_the_changes_without_writing() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("test.dsn");
+    let file = path.to_str().unwrap();
+    let sample = std::fs::read("tests/sample.dsn").unwrap();
+    for args in [&["check", file, "--fix"][..], &["edit", file, "--delete", "41"]] {
+        std::fs::write(&path, &sample).unwrap();
+        let (code, shown, _) = run(&[args, &["--dry-run"]].concat(), b"");
+        assert!(shown.contains("à corriger, rien n'est écrit"), "{shown}");
+        assert_eq!(std::fs::read(&path).unwrap(), sample);
+        let (written, text, _) = run(args, b"");
+        assert_ne!(std::fs::read(&path).unwrap(), sample);
+        // Only the first line differs.
+        let rest = |text: &str| text.split_once('\n').unwrap().1.to_string();
+        assert_eq!((code, rest(&shown)), (written, rest(&text)));
+    }
 }

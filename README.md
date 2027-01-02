@@ -37,7 +37,7 @@ dsn describe S21.G00.30.018         # a field and its rules, for each norm
 
 `--fix` and `edit` write to the file itself, and print each line before and after.
 `--fix` also recalculates the totals. A wrong total can mean that lines are missing, so run
-`dsn check` alone first.
+`dsn check` alone first, or add `--dry-run` to see the changes without writing them.
 
 See [the commands](docs/COMMANDS.md) for the exit codes, the corrections, the options of
 `edit` and the JSON report.

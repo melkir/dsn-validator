@@ -1,7 +1,10 @@
 //! Reading and changing lines of a declaration, whose encoding is not the one of a terminal.
 use crate::{changes, counted, groups::Advice, listed, read, summary, year};
 use anyhow::{Context, Result, bail, ensure};
-use clap::Args;
+use clap::{
+    Args,
+    builder::{BoolValueParser, TypedValueParser},
+};
 use dsn_validator::{Action, Correction, Edit, Norm, Outcome, decode, replace_if_unchanged};
 use std::{
     fmt::Write as _,
@@ -167,26 +170,45 @@ pub fn show(options: &Show) -> Result<String> {
     Ok(text)
 }
 
-/// Write a correction to its file, and tell what changed.
-pub fn save(file: &Path, input: &[u8], correction: &Correction<'_>) -> Result<String> {
+/// What to do with a correction.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Mode {
+    Write,
+    DryRun,
+}
+
+/// Read `--dry-run`, which has no value.
+pub fn mode() -> impl TypedValueParser<Value = Mode> {
+    BoolValueParser::new().map(|dry_run| if dry_run { Mode::DryRun } else { Mode::Write })
+}
+
+/// Write a correction to its file unless this is a dry run, and tell what changes.
+pub fn save(file: &Path, input: &[u8], correction: &Correction<'_>, mode: Mode) -> Result<String> {
     let count = correction.changes.len();
     if count == 0 {
         return Ok(String::new());
     }
-    replace_if_unchanged(file, input, &correction.output)
-        .with_context(|| file.display().to_string())?;
-    let count = counted(count, "ligne corrigée", "lignes corrigées");
+    let count = match mode {
+        Mode::Write => {
+            replace_if_unchanged(file, input, &correction.output)
+                .with_context(|| file.display().to_string())?;
+            counted(count, "ligne corrigée", "lignes corrigées")
+        }
+        Mode::DryRun => {
+            counted(count, "ligne à corriger", "lignes à corriger") + ", rien n'est écrit"
+        }
+    };
     Ok(format!("{} : {count}\n{}", file.display(), changes(correction)?))
 }
 
-/// Change the file, then check it.
-pub fn edit(file: &Path, edits: Edits) -> Result<(String, Outcome)> {
+/// Change the file unless this is a dry run, then check the result.
+pub fn edit(file: &Path, edits: Edits, mode: Mode) -> Result<(String, Outcome)> {
     let input = read(file)?;
     let year = year();
     let norm = Norm::of(&input);
     let correction = norm.correct(&input, norm.check(&input, year), &edits.all(&input)?, year)?;
     let norm = Norm::of(&correction.output);
-    let saved = save(file, &input, &correction)?;
+    let saved = save(file, &input, &correction, mode)?;
     let report = correction.after.clone();
     let remaining = norm.correct(&correction.output, report, &[], year)?;
     let advice = Advice { norm, resolved: &remaining.resolved };

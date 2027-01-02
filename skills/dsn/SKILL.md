@@ -8,7 +8,8 @@ description: Check and correct French DSN payroll declarations (.dsn files, line
 1. Run `dsn check FILE`. It lists each error with its line, its field and the official
    message. An arrow marks what `--fix` can correct alone.
 2. Run `dsn check --fix FILE` for these. It corrects the file and prints every change. A
-   wrong total can also mean that lines are missing: if so, tell the user.
+   wrong total can also mean that lines are missing: if so, tell the user. To see the
+   changes first, add `--dry-run`, which writes nothing. `dsn edit` has it too.
 3. For the other errors, run `dsn describe FIELD` to see the rules and the allowed values,
    and read the lines that the rules compare. One wrong line often causes several errors.
 4. The check finds that two lines disagree, not which one is right. **Ask the user** for
