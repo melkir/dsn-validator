@@ -16,14 +16,17 @@ mise run dsn check FILE     # run the command line from the sources
 `compare` checks that the command line, the WASM module and DSN-Val agree on the
 code, severity, field and line of every error, and on the messages that DSN-Val
 has in French, for each file in `tests/cases`. It also converts each file for
-2026 to the norm of 2027 and compares it again.
+2026 to the norm of 2027 and compares it again. For each automatic correction it
+checks the output against the list of changes, checks the report again on the
+corrected bytes and verifies that no new diagnostics or further corrections appear.
 
 DSN-Val takes a few seconds for each file, in one container for each CPU of Docker. Its
 reports stay in .cache/reports until the end of the year, so only new files take time, and
 Docker is not needed if every report is there. GitHub also keeps them between runs.
 
 `fuzz` prints its seed: `mise run fuzz 40 SEED` makes the same files again,
-in .cache/fuzz. Add a file that differs to `tests/cases`. The container has no network.
+in .cache/fuzz. It also compares the bytes and reports from CLI and WASM fixes.
+Add a file that differs to `tests/cases`. The container has no network.
 Never use real declarations.
 
 To use another Docker engine, set `DOCKER_CONTEXT` under `[env]` in the untracked

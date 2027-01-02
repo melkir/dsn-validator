@@ -21,6 +21,7 @@ const cli = Bun.spawnSync(["target/release/dsn", "check", "--json", ...files])
 const printed = cli.stdout.toString().split("\n")
 if (printed.length !== files.length + 1) throw new Error(cli.stderr.toString())
 
+const key = (d: Diagnostic) => JSON.stringify(d)
 const row = ({ code, severity, field, line }: Diagnostic) =>
   `${code} ${severity} ${field ?? "-"} ${line ?? 0}`
 
@@ -71,10 +72,17 @@ async function worker() {
     if (release === undefined) throw new Error(`No release for ${norm}`)
     const report = engine.check(input)
     deepStrictEqual(report, printedReport, `WASM and CLI differ on ${file}`)
-    const { diagnostics, output } = engine.fix(input)
+    const { changes, output, ...fixed } = engine.fix(input)
     // It keeps every line at its place, so what is left was there before.
-    const before = new Set(report.diagnostics.map(found => JSON.stringify(found)))
-    const introduced = diagnostics.filter(found => !before.has(JSON.stringify(found)))
+    const introduced = excess(fixed.diagnostics.map(key), report.diagnostics.map(key))
+    deepStrictEqual(engine.check(output), fixed, `Incorrect output report on ${file}`)
+    const lines = Buffer.from(input).toString("latin1").split("\n")
+    for (const change of changes) {
+      const at = change.line - 1
+      const ending = lines[at]?.endsWith("\r") ? "\r" : ""
+      lines[at] = change.after + ending
+    }
+    strictEqual(Buffer.from(output).toString("latin1"), lines.join("\n"), `Unreported changes on ${file}`)
     deepStrictEqual(introduced, [], `A correction breaks ${file}`)
     deepStrictEqual(engine.fix(output).changes, [], `A correction is unstable on ${file}`)
 

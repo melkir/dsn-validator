@@ -1,11 +1,13 @@
 //! Entry points for JavaScript, which fills `input`, calls a function, then
 //! copies `output`. A negative length announces an error message.
-use crate::{Change, Norm, Report, input::decode};
+use crate::{Change, Norm, Report};
 use anyhow::Result;
 use serde::Serialize;
 use std::cell::RefCell;
 
 thread_local! {
+    // JavaScript copies the raw bytes before the next call.
+    static CORRECTED: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     static BUFFER: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -14,8 +16,8 @@ thread_local! {
 struct Fixed<'a> {
     #[serde(flatten)]
     report: &'a Report,
-    /// One character per byte.
-    output: String,
+    pointer: usize,
+    length: usize,
     changes: &'a [Change],
 }
 
@@ -30,6 +32,7 @@ fn answer(run: impl FnOnce(&[u8]) -> Result<Vec<u8>>) -> isize {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn input(len: usize) -> *mut u8 {
+    CORRECTED.take();
     BUFFER.with_borrow_mut(|buffer| {
         buffer.resize(len, 0);
         buffer.as_mut_ptr()
@@ -57,10 +60,14 @@ pub extern "C" fn fix(year: i32) -> isize {
     answer(|input| {
         let norm = Norm::of(input);
         let correction = norm.correct(input, norm.check(input, year), &[], year)?;
-        Ok(serde_json::to_vec(&Fixed {
+        let output = correction.output.into_owned();
+        let json = serde_json::to_vec(&Fixed {
             report: &correction.after,
-            output: decode(&correction.output),
+            pointer: output.as_ptr().addr(),
+            length: output.len(),
             changes: &correction.changes,
-        })?)
+        })?;
+        CORRECTED.set(output);
+        Ok(json)
     })
 }

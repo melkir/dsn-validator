@@ -239,3 +239,15 @@ fn a_file_changed_during_the_question_is_kept() {
     assert_eq!(client.receive()["result"]["isError"], true);
     assert_eq!(text(&path), VALID);
 }
+
+#[test]
+fn unadvertised_edits_are_rejected_before_approval() {
+    let mut client = Client::asking();
+    for action in ["rewrite", "append", "move"] {
+        let edit = json!({"action": action, "field": MAIL, "line": 16,
+            "text": "S10.G00.02.004,'test@example.org'", "value": "test@example.org", "after": 17});
+        let (result, _) = client.call("edit", json!({"edits": [edit]}), &[]);
+        assert_eq!(result["isError"], true);
+        assert!(result["content"][0]["text"].as_str().unwrap().contains("invalid call"));
+    }
+}

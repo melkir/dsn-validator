@@ -91,35 +91,29 @@ interface Engine {
 // oxlint-disable-next-line typescript/no-unsafe-type-assertion
 const trust = <T>(value: unknown): T => value as T
 
-type Call = (input: Uint8Array, run: (engine: Engine) => number) => Uint8Array
-
-function start(module: WebAssembly.Module): Call {
-  const engine = trust<Engine>(new WebAssembly.Instance(module).exports)
-  return (input, run) => {
-    const pointer = engine.input(input.length) >>> 0
-    new Uint8Array(engine.memory.buffer, pointer, input.length).set(input)
-    const length = run(engine)
-    const output = new Uint8Array(engine.memory.buffer, engine.output() >>> 0, Math.abs(length)).slice()
-    if (length < 0) throw new Error(new TextDecoder().decode(output))
-    return output
-  }
-}
-
 const parse = <T>(json: Uint8Array): T => trust<T>(JSON.parse(new TextDecoder().decode(json)))
-/** The output has one character per byte. */
-function corrected(json: Uint8Array): Fixed {
-  const { output, ...report } = parse<Omit<Fixed, "output"> & { output: string }>(json)
-  return { ...report, output: Uint8Array.from(output, c => c.charCodeAt(0)) }
-}
-
 const year = () => new Date().getUTCFullYear()
+
+type FixReport = Omit<Fixed, "output"> & { pointer: number; length: number }
 
 /** Prepare a validator for any number of declarations. */
 export function createValidator(module: WebAssembly.Module): Validator {
-  const call = start(module)
+  const engine = trust<Engine>(new WebAssembly.Instance(module).exports)
+  function call<T>(input: Uint8Array, run: () => number): T {
+    const pointer = engine.input(input.length) >>> 0
+    new Uint8Array(engine.memory.buffer, pointer, input.length).set(input)
+    const length = run()
+    const output = new Uint8Array(engine.memory.buffer, engine.output() >>> 0, Math.abs(length))
+    if (length < 0) throw new Error(new TextDecoder().decode(output))
+    return parse<T>(output)
+  }
   return {
-    check: declaration => parse<Report>(call(declaration, engine => engine.check(year()))),
-    describe: field => parse<Description[]>(call(new TextEncoder().encode(field), engine => engine.describe())),
-    fix: declaration => corrected(call(declaration, engine => engine.fix(year()))),
+    check: declaration => call<Report>(declaration, () => engine.check(year())),
+    describe: field => call<Description[]>(new TextEncoder().encode(field), () => engine.describe()),
+    fix(declaration) {
+      const { pointer, length, ...report } = call<FixReport>(declaration, () => engine.fix(year()))
+      const output = new Uint8Array(engine.memory.buffer, pointer, length).slice()
+      return { ...report, output }
+    },
   }
 }

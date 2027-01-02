@@ -26,6 +26,8 @@ const DECLARATION_TOTAL: &str = "S90.G00.90.002/CST-11";
 /// The codes of a value that does not fit its field.
 const VALUE: &str = "CSL-";
 const AUTOMATIC: [&str; 3] = [SPACES, FIELD_TOTAL, DECLARATION_TOTAL];
+/// How finely fixes that fail together are split. Each part can take two checks of the file.
+const PARTS: usize = 16;
 
 /// A change to the original file. Every line number refers to that file, and
 /// `field`, if given, must name what is there, so that an outdated edit is refused.
@@ -92,10 +94,26 @@ pub struct Correction<'a> {
     pub introduced: Vec<Diagnostic>,
 }
 
+#[derive(Clone, Copy)]
+enum Ending {
+    Lf,
+    CrLf,
+}
+
+impl Ending {
+    fn bytes(self) -> &'static [u8] {
+        match self {
+            Self::Lf => b"\n",
+            Self::CrLf => b"\r\n",
+        }
+    }
+}
+
 /// A line that is new without `before`, and deleted without `after`.
 #[derive(Clone, Default)]
 struct Line {
     origin: Option<usize>,
+    ending: Option<Ending>,
     before: Option<String>,
     after: Option<String>,
     reason: Option<&'static str>,
@@ -110,9 +128,17 @@ impl Line {
     }
 }
 
+/// An automatic correction of a line, which can be undone.
+struct Fix {
+    number: usize,
+    original: Line,
+    text: String,
+    reason: &'static str,
+}
+
 struct Draft {
     lines: Vec<Line>,
-    ending: &'static str,
+    ending: Ending,
     /// The original file is not in Latin-1, so a new accent would mix two encodings.
     utf8: bool,
 }
@@ -120,22 +146,42 @@ struct Draft {
 impl Draft {
     fn new(input: &[u8]) -> Self {
         let text = decode(input);
-        let windows = text.contains('\n') && !text.replace("\r\n", "").contains('\n');
-        let ending = if windows { "\r\n" } else { "\n" };
-        // The last line is empty when the file ends with a line ending.
-        let lines = text.split(ending).enumerate().map(|(index, line)| Line {
-            origin: Some(index + 1),
-            before: Some(line.into()),
-            after: Some(line.into()),
-            ..Line::default()
-        });
-        Self { lines: lines.collect(), ending, utf8: is_utf8(input) }
+        let mut windows = 0;
+        let mut records = text.split('\n').peekable();
+        let mut lines = Vec::new();
+        while let Some(record) = records.next() {
+            let (text, ending) = match (records.peek(), record.strip_suffix('\r')) {
+                (None, _) => (record, None),
+                (Some(_), Some(text)) => {
+                    windows += 1;
+                    (text, Some(Ending::CrLf))
+                }
+                (Some(_), None) => (record, Some(Ending::Lf)),
+            };
+            lines.push(Line {
+                origin: Some(lines.len() + 1),
+                ending,
+                before: Some(text.into()),
+                after: Some(text.into()),
+                ..Line::default()
+            });
+        }
+        // New lines use the majority ending. The last record has no separator.
+        let ending = if windows * 2 >= lines.len() { Ending::CrLf } else { Ending::Lf };
+        Self { lines, ending, utf8: is_utf8(input) }
     }
 
     fn output(&self) -> Vec<u8> {
-        let lines: Vec<_> = self.lines.iter().filter_map(|line| line.after.as_deref()).collect();
-        // Every character comes from the file or from `writable`.
-        lines.join(self.ending).chars().filter_map(|c| u8::try_from(c).ok()).collect()
+        let mut bytes = Vec::new();
+        let mut separator = &[][..];
+        for line in &self.lines {
+            let Some(text) = &line.after else { continue };
+            bytes.extend_from_slice(separator);
+            // Every character comes from the file or from `writable`.
+            bytes.extend(text.chars().filter_map(|c| u8::try_from(c).ok()));
+            separator = line.ending.unwrap_or(self.ending).bytes();
+        }
+        bytes
     }
 
     /// The lines of the corrected file, by line number.
@@ -230,8 +276,12 @@ impl Draft {
                 Action::Delete => self.line(*number, field)?.after = None,
                 Action::Move { after } => {
                     self.index(*after)?;
-                    let text = self.line(*number, field)?.after.take();
-                    let moved = Line { after: text, ..Line::default() };
+                    let source = self.line(*number, field)?;
+                    let moved = Line {
+                        after: source.after.take(),
+                        ending: source.ending,
+                        ..Line::default()
+                    };
                     added.entry((*after, None)).or_default().push(moved);
                 }
             }
@@ -276,44 +326,113 @@ impl Draft {
         let input = self.output();
         let file = File::parse(norm, &input).unwrap_or_default();
         let counted = self.lines.iter().any(|l| l.before.is_none() || l.after.is_none());
-        let mut lines = self.numbered();
-        let mut saved = BTreeMap::new();
+        let lines = self.numbered();
+        let (mut values, mut totals) = (BTreeMap::new(), BTreeMap::new());
         for d in before {
             let Some(number) = d.line else { continue };
-            let Some(line) = lines.get_mut(&number) else { continue };
+            let Some(line) = lines.get(&number) else { continue };
             let total = [FIELD_TOTAL, DECLARATION_TOTAL].contains(&d.code.as_str());
             // The error of a missing total is on the line of another field.
             let own = d.field.as_deref().is_none_or(|field| field == line.field());
+            let fixes = if total { &mut totals } else { &mut values };
+            let earlier = fixes.get(&number).map(|fix: &Fix| fix.text.as_str());
             // A value that also has stray spaces may miss a digit.
-            let twice = d.code.starts_with(VALUE) && saved.contains_key(&number);
+            let twice = d.code.starts_with(VALUE) && earlier.is_some();
             if !own || twice || !(everywhere || line.edited || counted && total) {
                 continue;
             }
-            let text = line.after.as_deref().unwrap_or_default();
+            let text = earlier.or(line.after.as_deref()).unwrap_or_default();
             if let Some((text, reason)) = repair(norm, &file, d, text) {
-                saved.entry(number).or_insert_with(|| line.clone());
-                (line.after, line.reason) = (Some(text), Some(reason));
+                fixes.insert(number, Fix { number, original: (**line).clone(), text, reason });
             }
         }
-        if saved.is_empty() {
+        let mut values: Vec<_> = values.into_values().collect();
+        // Lines of the same field often fail together, so they stay together in the parts.
+        values.sort_by(|a, b| a.original.field().cmp(b.original.field()));
+        let check = |output: &[u8]| norm.check(output, year);
+        let least = values.len().div_ceil(PARTS);
+        let fixed = self.keep(&check, before, values, least);
+        // The totals do not depend on whether the values could be fixed.
+        let left = fixed.as_ref().map_or(before, |report| &report.diagnostics);
+        let totals = self.keep(&check, left, totals.into_values().collect(), 1);
+        totals.or(fixed)
+    }
+
+    /// Make the fixes that remove diagnostics without adding any. If they fail together, try each
+    /// half, down to `least` fixes. Returns the new report, or nothing if no fix is kept.
+    fn keep(
+        &mut self,
+        check: &impl Fn(&[u8]) -> Report,
+        before: &[Diagnostic],
+        mut fixes: Vec<Fix>,
+        least: usize,
+    ) -> Option<Report> {
+        if fixes.is_empty() {
             return None;
         }
-        let after = norm.check(&self.output(), year);
-        let (attempted, doubtful) = (saved.len(), doubtful(before, &after));
-        saved.retain(|line, _| doubtful.contains(line));
-        if saved.is_empty() {
+        self.write(&fixes);
+        let mut after = check(&self.output());
+        // These would fail alone too.
+        let stuck: HashSet<_> =
+            after.diagnostics.iter().filter(|d| d.fixable()).filter_map(|d| d.line).collect();
+        let doubtful = doubtful(before, &after);
+        if fixes.iter().any(|fix| doubtful.contains(&fix.number)) {
+            self.restore(fixes.iter().filter(|fix| doubtful.contains(&fix.number)));
+            fixes.retain(|fix| !stuck.contains(&fix.number));
+            if fixes.is_empty() {
+                return None;
+            }
+            after = check(&self.output());
+        }
+        // A corrected code can enable a check on a different line.
+        if after.outcome != Outcome::NotChecked && improves(before, &after.diagnostics) {
             return Some(after);
         }
-        let kept = saved.len() < attempted;
+        self.restore(&fixes);
+        if fixes.len() <= least {
+            return None;
+        }
+        let right = fixes.split_off(fixes.len() / 2);
+        let first = self.keep(check, before, fixes, least);
+        let left = first.as_ref().map_or(before, |report| &report.diagnostics);
+        self.keep(check, left, right, least).or(first)
+    }
+
+    fn write(&mut self, fixes: &[Fix]) {
         let mut lines = self.numbered();
-        for (number, line) in saved {
-            if let Some(changed) = lines.get_mut(&number) {
-                **changed = line;
+        for fix in fixes {
+            if let Some(line) = lines.get_mut(&fix.number) {
+                (line.after, line.reason) = (Some(fix.text.clone()), Some(fix.reason));
             }
         }
-        // Restoring every candidate also restores the original report.
-        kept.then(|| norm.check(&self.output(), year))
     }
+
+    fn restore<'a>(&mut self, fixes: impl IntoIterator<Item = &'a Fix>) {
+        let mut lines = self.numbered();
+        for fix in fixes {
+            if let Some(line) = lines.get_mut(&fix.number) {
+                **line = fix.original.clone();
+            }
+        }
+    }
+}
+
+/// Whether the diagnostics are strictly fewer, without any new one, counting duplicates.
+fn improves(before: &[Diagnostic], after: &[Diagnostic]) -> bool {
+    if after.len() >= before.len() {
+        return false;
+    }
+    let mut counts = BTreeMap::new();
+    for diagnostic in before {
+        *counts.entry(diagnostic).or_insert(0_usize) += 1;
+    }
+    after.iter().all(|d| {
+        counts.get_mut(d).is_some_and(|count| {
+            let Some(left) = count.checked_sub(1) else { return false };
+            *count = left;
+            true
+        })
+    })
 }
 
 /// Remove the spaces around the separator and the value. An empty value or a
@@ -481,8 +600,12 @@ impl Norm {
             ensure!(report.outcome != Outcome::NotChecked, "{}", report.notice);
             (norm, report)
         };
-        let repaired = draft.repair(norm, &edited.diagnostics, edits.is_empty(), year);
-        let after = repaired.unwrap_or(edited);
+        // Each successful pass removes at least one diagnostic and adds none,
+        // so the initial diagnostic count bounds the loop and rules out cycles.
+        let mut after = edited;
+        while let Some(next) = draft.repair(norm, &after.diagnostics, edits.is_empty(), year) {
+            after = next;
+        }
         let (output, changes) = (draft.output(), draft.changes());
         let lines = draft.numbered();
         let old = keyed(&before, Some);

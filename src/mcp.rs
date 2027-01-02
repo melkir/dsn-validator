@@ -5,7 +5,9 @@
 //! declaration is corrected.
 use crate::{groups::grouped, print, printable, read, review, year};
 use anyhow::{Context, Result, bail, ensure};
-use dsn_validator::{Correction, Diagnostic, Edit, Norm, Report, decode, describe, replace};
+use dsn_validator::{
+    Action, Correction, Diagnostic, Edit, Norm, Report, decode, describe, replace_if_unchanged,
+};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::{
@@ -50,7 +52,35 @@ enum Tool {
     Check { path: PathBuf },
     Describe { field: String },
     Show { path: PathBuf, lines: Vec<usize>, reason: String },
-    Edit { path: PathBuf, edits: Vec<Edit> },
+    Edit { path: PathBuf, edits: Vec<RequestedEdit> },
+}
+
+/// Only the actions advertised in tools.json are available to an assistant.
+#[derive(Deserialize)]
+struct RequestedEdit {
+    line: usize,
+    field: String,
+    #[serde(flatten)]
+    action: RequestedAction,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+enum RequestedAction {
+    Replace { value: String },
+    Insert { value: String },
+    Delete,
+}
+
+impl From<RequestedEdit> for Edit {
+    fn from(edit: RequestedEdit) -> Self {
+        let action = match edit.action {
+            RequestedAction::Replace { value } => Action::Replace { value },
+            RequestedAction::Insert { value } => Action::Insert { value },
+            RequestedAction::Delete => Action::Delete,
+        };
+        Self { line: edit.line, field: Some(edit.field), action }
+    }
 }
 
 /// A request, a notification or an answer.
@@ -255,7 +285,10 @@ impl Server {
                 Ok(json!({ "descriptions": found }))
             }
             Tool::Show { path, lines, reason } => self.show(id, &path, &lines, &reason),
-            Tool::Edit { path, edits } => self.edit(id, &path, &edits),
+            Tool::Edit { path, edits } => {
+                let edits: Vec<_> = edits.into_iter().map(Edit::from).collect();
+                self.edit(id, &path, &edits)
+            }
         }
     }
 
@@ -306,10 +339,6 @@ impl Server {
 
     fn edit(&mut self, id: &Value, path: &Path, edits: &[Edit]) -> Result<Value> {
         let input = declaration(path)?;
-        // The assistant does not see the lines, so it must name what it expects there.
-        if let Some(edit) = edits.iter().find(|edit| edit.field.is_none()) {
-            bail!("name the field that line {} holds", edit.line);
-        }
         let correction = correct(&input, edits)?;
         let count = correction.changes.len();
         ensure!(count > 0, "there is nothing to change");
@@ -322,8 +351,7 @@ impl Server {
         let question = format!("Corriger {name} ?\n\n{}", review(&correction)?);
         self.ask(id, &question)?;
         // The user approved changes to what was read, not to a newer version.
-        ensure!(declaration(path)? == input, "the file changed meanwhile: check it again");
-        replace(path, &correction.output)?;
+        replace_if_unchanged(path, &input, &correction.output)?;
         Ok(summary(&correction))
     }
 }

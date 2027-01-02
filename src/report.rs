@@ -15,7 +15,7 @@ pub enum Outcome {
     NotChecked,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct Diagnostic {
     pub code: String,
     pub severity: Severity,

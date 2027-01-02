@@ -1,5 +1,7 @@
 // Change the synthetic declarations at random, then compare the engine with DSN-Val on
 // them. The same count and seed give the same files, which stay in .cache/fuzz.
+import { deepStrictEqual } from "node:assert/strict"
+import { validator } from "./reference.ts"
 import { mkdir, rm } from "node:fs/promises"
 
 const FOLDER = ".cache/fuzz"
@@ -50,6 +52,12 @@ function add(lines: string[], start: number, block: string[]) {
 }
 
 function change(lines: string[]) {
+  // A shortened code can enable checks on other lines when corrected.
+  if (below(4) === 0) {
+    const index = pick(lines.flatMap((line, i) => /,'0[1-9]'$/.test(line) ? [i] : []))
+    if (index !== undefined) lines[index] = (lines[index] ?? "").replace(",'0", ",'")
+    return
+  }
   const at = below(lines.length)
   const line = lines[at] ?? ""
   // The engine does not check a file with several headers.
@@ -81,7 +89,22 @@ const written = Array.from({ length: count }, async (_, index) => {
   return path
 })
 console.log(`Seed ${seed}`)
-const compared = Bun.spawnSync(["bun", "tools/compare.ts", ...(await Promise.all(written))], {
+const originals = await Promise.all(written)
+const engine = await validator()
+const copies = await Promise.all(originals.map(async file => {
+  const copy = `${file}.copy`
+  await Bun.write(copy, Bun.file(file))
+  return copy
+}))
+const cli = Bun.spawnSync(["target/release/dsn", "check", "--fix", "--json", ...copies])
+const reports = cli.stdout.toString().trimEnd().split("\n")
+for (const [index, file] of originals.entries()) {
+  const { output, changes: _, ...report } = engine.fix(await Bun.file(file).bytes())
+  const copy = `${file}.copy`
+  deepStrictEqual(await Bun.file(copy).bytes(), output, `Different corrections on ${file}`)
+  deepStrictEqual(JSON.parse(reports[index] ?? ""), { file: copy, ...report }, `Different reports on ${file}`)
+}
+const compared = Bun.spawnSync(["bun", "tools/compare.ts", ...originals], {
   stdio: ["ignore", "inherit", "inherit"],
 })
 process.exitCode = compared.exitCode

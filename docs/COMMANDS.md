@@ -32,11 +32,21 @@ rest is well formed, values that are only written differently (`34,40` for `34.4
 end of the file. A wrong total can also mean that lines are missing, so check
 that first: without `--fix`, nothing is written and these errors are marked.
 
+The engine checks the whole file after the automatic corrections. It keeps them only if
+they remove diagnostics without introducing any, even on other lines. Otherwise it tries
+them in smaller groups, to leave only the ones at fault for review. With many corrections,
+a few others of the same group may be left too. Totals are corrected separately.
+It repeats until another pass would leave the file unchanged.
+
 It prints each line before and after, then the errors that are left, and the exit
 code is about those. They need a choice: make it with `dsn edit`, in an editor or with
 an assistant. With `--json`, only the remaining errors are printed.
 
-The file is replaced at once, so a full disk or a crash leaves the old one intact.
+Both `check --fix` and `edit` compare the file with the original bytes just before
+replacing it atomically. If the contents have changed, the command stops. Avoid
+simultaneous writes because another writer can still act between comparison and replacement.
+Existing lines keep their LF or CRLF endings. Added lines use the more frequent
+ending, with LF on a tie.
 
 ## Edits
 

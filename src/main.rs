@@ -208,7 +208,7 @@ fn check_one(file: &Path, options: &Check) -> Result<(String, Outcome)> {
         }
         (true, _) => {
             let fixes = norm.correct(&input, report, &[], year)?;
-            (edit::save(file, &fixes)?, fixes.after, Vec::new())
+            (edit::save(file, &input, &fixes)?, fixes.after, Vec::new())
         }
     };
     if options.json {

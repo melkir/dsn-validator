@@ -18,7 +18,7 @@ mod wasm;
 
 pub use correct::{Action, Change, Correction, Edit};
 #[cfg(not(target_arch = "wasm32"))]
-pub use file::replace;
+pub use file::{replace, replace_if_unchanged};
 pub use input::decode;
 pub use norm::{Child, Description, Edition, Nature, Norm, RuleText, Usage};
 pub use outline::{Line, Section};

@@ -297,3 +297,50 @@ fn the_landing_page_shows_real_results() {
     let report = serde_json::to_value(&correction.before).unwrap();
     assert_eq!(serde_json::from_str::<serde_json::Value>(&shown).unwrap(), report);
 }
+
+#[test]
+fn a_fix_that_reveals_an_error_does_not_block_the_others() {
+    let sample = include_str!("sample.dsn");
+    // Written as 02 or 01, these codes enable checks that fail on other lines.
+    for (field, code) in [("S10.G00.00.007", "2"), ("S20.G00.05.001", "1")] {
+        let culprit = format!("{field},'{code}'");
+        let input = sample.replace(&format!("{field},'01'"), &culprit);
+        assert_ne!(input, sample);
+        let fixed = run(&input, &[]).unwrap();
+        let output = text(&fixed);
+        assert!(fixed.introduced.is_empty(), "{:?}", fixed.introduced);
+        assert!(output.contains(&culprit));
+        assert!(output.contains("S90.G00.90.001,'122'"), "{field}");
+        assert!(run(&output, &[]).unwrap().changes.is_empty());
+        if field == "S10.G00.00.007" {
+            assert_eq!(fixed.changes.len(), 3);
+            assert!(output.contains("S21.G00.30.007,'PARIS'"));
+            assert!(output.contains("S21.G00.50.009,'34.40'"));
+        }
+    }
+}
+
+#[test]
+fn totals_follow_an_edit_whose_value_cannot_be_rewritten() {
+    let sample = text(&run(include_str!("sample.dsn"), &[]).unwrap());
+    let edits = edits(serde_json::json!([
+        {"action": "replace", "line": 6, "value": "2"},
+        {"action": "delete", "line": 41}
+    ]));
+    let output = text(&run(&sample, &edits).unwrap());
+    assert!(output.contains("S10.G00.00.007,'2'"));
+    assert!(output.contains("S90.G00.90.001,'121'"));
+}
+
+#[test]
+fn mixed_endings_survive_corrections_and_insertions() {
+    let mixed = VALID.trim_end().replace('\n', "\r\n").replacen("\r\n", "\n", 1);
+    let spaced = mixed.replace("S10.G00.00.002,'TEST'", "S10.G00.00.002,' TEST '");
+    let fixed = run(&spaced, &[]).unwrap();
+    assert_eq!(text(&fixed), mixed);
+    let missing = mixed.replace("S10.G00.00.002,'TEST'\r\n", "");
+    let add = edits(serde_json::json!([
+        {"action":"insert", "line":1, "field":"S10.G00.00.002", "value":"TEST"}
+    ]));
+    assert_eq!(text(&run(&missing, &add).unwrap()), mixed);
+}

@@ -329,3 +329,13 @@ fn the_version_names_the_releases_of_dsn_val() {
         assert!(text.lines().any(|line| line.starts_with("DSN-Val 20") && line.ends_with(norm)));
     }
 }
+
+#[test]
+fn stale_corrections_leave_the_newer_file_alone() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("test.dsn");
+    std::fs::write(&path, b"new").unwrap();
+    let error = dsn_validator::replace_if_unchanged(&path, b"old", b"fixed").unwrap_err();
+    assert!(error.to_string().starts_with("le fichier a changé"));
+    assert_eq!(std::fs::read(&path).unwrap(), b"new");
+}

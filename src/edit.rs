@@ -2,7 +2,7 @@
 use crate::{changes, counted, groups::Advice, listed, read, summary, year};
 use anyhow::{Context, Result, bail, ensure};
 use clap::Args;
-use dsn_validator::{Action, Correction, Edit, Norm, Outcome, decode, replace};
+use dsn_validator::{Action, Correction, Edit, Norm, Outcome, decode, replace_if_unchanged};
 use std::{
     fmt::Write as _,
     ops::RangeInclusive,
@@ -168,12 +168,13 @@ pub fn show(options: &Show) -> Result<String> {
 }
 
 /// Write a correction to its file, and tell what changed.
-pub fn save(file: &Path, correction: &Correction<'_>) -> Result<String> {
+pub fn save(file: &Path, input: &[u8], correction: &Correction<'_>) -> Result<String> {
     let count = correction.changes.len();
     if count == 0 {
         return Ok(String::new());
     }
-    replace(file, &correction.output).with_context(|| file.display().to_string())?;
+    replace_if_unchanged(file, input, &correction.output)
+        .with_context(|| file.display().to_string())?;
     let count = counted(count, "ligne corrigée", "lignes corrigées");
     Ok(format!("{} : {count}\n{}", file.display(), changes(correction)?))
 }
@@ -185,7 +186,7 @@ pub fn edit(file: &Path, edits: Edits) -> Result<(String, Outcome)> {
     let norm = Norm::of(&input);
     let correction = norm.correct(&input, norm.check(&input, year), &edits.all(&input)?, year)?;
     let norm = Norm::of(&correction.output);
-    let saved = save(file, &correction)?;
+    let saved = save(file, &input, &correction)?;
     let report = correction.after.clone();
     let remaining = norm.correct(&correction.output, report, &[], year)?;
     let advice = Advice { norm, resolved: &remaining.resolved };
