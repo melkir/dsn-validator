@@ -132,11 +132,18 @@ impl Checker<'_> {
         }
         let mut blocks = self.norm.base;
         let declaration = Some(id!(DECLARATION));
+        // DSN-Val checks a declaration of unknown kind as the next one that it knows.
+        let declarations = tree.all(declaration).iter().rev();
+        let profiles = declarations.scan(None, |next, start| {
+            *next = self.norm.profile(tree.texts(), tree.block(*start)).or(*next);
+            Some(*next)
+        });
+        // The last one comes first, so that each declaration takes its own from the end.
+        let mut profiles: Vec<_> = profiles.collect();
         for start in tree.blocks() {
             // Only the declarations have a parent and children in a profile.
             if tree.kind(start) == declaration {
-                let profile = self.norm.profile(tree.texts(), tree.block(start));
-                blocks = profile.map_or(self.norm.base, |profile| profile.blocks);
+                blocks = profiles.pop().flatten().map_or(self.norm.base, |profile| profile.blocks);
             } else if tree.above(start, declaration).is_none() {
                 blocks = self.norm.base;
             }

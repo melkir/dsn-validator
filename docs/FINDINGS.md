@@ -46,7 +46,8 @@ same 70 Java rules.
 - Only the first excess block per parent and kind is reported, but every
   missing one is. A forbidden block is reported once, and its rules do not run.
 - CSL-01 also applies to every field with a table.
-- After CV12, the body of the declaration is ignored.
+- After CV12, the body of the declaration is ignored. Its header is checked as that of the
+  next declaration of a known kind, or with the usages of the norm itself if none follows.
 - Of several detached blocks in a row, the last one is reported. CV01 and CV02
   apply to attached fields only.
 - The final total counts every line up to the end of its own block, even if others

@@ -2,7 +2,7 @@
 
 The engine reproduces DSN-Val 2026.1.0.20 for the norm P26V01 and 2027.1.0.7 for
 P27V01: the structural checks and the 748 and 766 rules that they run. Every
-diagnostic matches on 541 synthetic files checked under both norms, 88 specific
+diagnostic matches on 545 synthetic files checked under both norms, 88 specific
 to P27V01 and three without a norm. Nine rules never report an
 error there, because they cannot fail. Results stay partial, because these files
 do not prove parity on every declaration.
