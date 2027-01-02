@@ -43,6 +43,8 @@ pub enum Value {
     Required(Box<Value>),
     Apply(Function, Box<Value>),
     Concat(Box<[Value; 2]>),
+    /// The same for a function that ignores an incomplete pair.
+    ConcatBoth(Box<[Value; 2]>),
     /// The function of Rust for an operator.
     Math(&'static str, Box<[Value; 2]>),
     Sum(Path),
@@ -540,7 +542,7 @@ impl<'a> Parser<'a> {
                 Bool(Expr::Lookup(self.table(PAIRS.into())?, self.value()?))
             }
             "isSiret_WithSirenNic" => {
-                let siret = Value::Concat(self.pair()?.into());
+                let siret = Value::ConcatBoth(self.pair()?.into());
                 Bool(Expr::Check("isSiret".into(), siret))
             }
             "matchesString" => {

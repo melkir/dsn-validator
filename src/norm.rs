@@ -19,8 +19,8 @@ mod compiled {
     use super::{Condition, Id, Pattern, java};
     use crate::{
         eval::{
-            Function, Kind, Result, Scope, allocation_period, apply, compare, concat, days, every,
-            literal, matches, math, member, required, some,
+            Function, Kind, Result, Scope, allocation_period, apply, compare, concat, concat_both,
+            days, every, literal, matches, math, member, required, some,
         },
         values,
     };

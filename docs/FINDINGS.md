@@ -48,6 +48,7 @@ same 70 Java rules.
 - CSL-01 also applies to every field with a table.
 - After CV12, the body of the declaration is ignored. Its header is checked as that of the
   next declaration of a known kind, or with the usages of the norm itself if none follows.
+- A declaration after the totals is detached, so it has no CV12.
 - Of several detached blocks in a row, the last one is reported. CV01 and CV02
   apply to attached fields only.
 - The final total counts every line up to the end of its own block, even if others
@@ -69,6 +70,8 @@ field is not a forgotten one, and the Java rules are not concerned.
   block that may repeat has no single value, and the rule is skipped.
 - A missing operand makes every comparison false, including `!=`. A missing and
   an empty value both fail a presence check, but only the empty one equals `''`.
+- Joining two texts, such as a SIREN and a NIC, takes an absent one as empty. The result is
+  only absent if both are. The check of a SIRET needs both parts.
 - An empty collection satisfies `every` and fails `some`.
 - Quoted codes compare as text, decimals exactly. Payment totals are summed in
   binary floating point in file order, with an inclusive tolerance of 0.001.

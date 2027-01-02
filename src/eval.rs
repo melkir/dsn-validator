@@ -139,7 +139,16 @@ pub fn apply<'a>(function: Function, value: Text<'_>) -> Text<'a> {
     value.and_then(|text| function.apply(&text)).map(Cow::Owned)
 }
 
+/// One text after another. An absent one counts as empty, unless both are.
 pub fn concat<'a>(left: Text<'a>, right: Text<'a>) -> Text<'a> {
+    match (left, right) {
+        (Some(left), Some(right)) => Some(left + right),
+        (left, right) => left.or(right),
+    }
+}
+
+/// One text after another, or none if either is absent.
+pub fn concat_both<'a>(left: Text<'a>, right: Text<'a>) -> Text<'a> {
     left.zip(right).map(|(left, right)| left + right)
 }
 

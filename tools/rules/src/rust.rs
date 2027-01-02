@@ -76,6 +76,7 @@ impl Output<'_> {
                 format!("apply(Function::{function:?}, {})", self.value(value)?)
             }
             Value::Concat(parts) => format!("concat({})", self.pair(parts)?),
+            Value::ConcatBoth(parts) => format!("concat_both({})", self.pair(parts)?),
             Value::DaysBetween(dates) => format!("days({})", self.pair(dates)?),
             Value::Math(function, parts) => format!("math({function}, {})?", self.pair(parts)?),
         })

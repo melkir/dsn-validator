@@ -212,7 +212,9 @@ impl Checker<'_> {
                     self.at(Anomaly::UnknownDeclaration, texts, first);
                 }
             }
-            inside &= id != TRAILER;
+            // The totals close the file. What follows is detached, whatever its kind.
+            rooted &= id != TRAILER;
+            inside &= rooted;
             unknown.extend(block.iter().map(|_| inside && id != DECLARATION));
         }
         let mut unknown = unknown.into_iter();
