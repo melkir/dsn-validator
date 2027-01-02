@@ -1,10 +1,12 @@
 //! Offline checks for DSN declarations. Reports are always incomplete.
 mod check;
 mod correct;
+mod data;
 mod date;
 mod eval;
 #[cfg(not(target_arch = "wasm32"))]
 mod file;
+mod id;
 mod input;
 mod java;
 mod norm;
@@ -18,9 +20,10 @@ mod wasm;
 pub use correct::{Action, Change, Correction, Edit};
 #[cfg(not(target_arch = "wasm32"))]
 pub use file::replace;
+pub use input::decode;
 pub use norm::{Child, Description, Edition, Nature, Norm, RuleText, Usage};
 pub use outline::{Line, Section};
-pub use report::{Diagnostic, Outcome, Report, Severity};
+pub use report::{Diagnostic, Outcome, Report, Severity, UTF8};
 
 /// What each norm says about a field, from the latest.
 pub fn describe(field: &str) -> Vec<Description> {

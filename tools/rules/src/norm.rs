@@ -13,6 +13,7 @@ use std::{
 };
 
 use dsl::{Expr, Path};
+pub use dsn_norms::{Nature, Severity, Usage};
 
 /// A norm that the engine supports.
 #[derive(Clone, Copy, Debug)]
@@ -69,23 +70,6 @@ pub struct Spec {
     pub format: Rc<Format>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Usage {
-    Mandatory,
-    Conditional,
-    Optional,
-    Forbidden,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Nature {
-    Text,
-    Numeric,
-    Date,
-    Enumeration,
-    ExternalReferential,
-}
-
 /// What a value may look like.
 pub struct Format {
     pub nature: Nature,
@@ -96,12 +80,6 @@ pub struct Format {
     /// What each of the values means.
     pub meanings: Vec<String>,
     pub tables: Vec<String>,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub enum Severity {
-    Error,
-    Warning,
 }
 
 pub struct Rule {

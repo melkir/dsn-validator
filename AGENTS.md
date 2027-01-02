@@ -6,5 +6,5 @@
 - Prefer enums over flags and strings, and `match` over nested `if`. Fix a lint instead of silencing it. An exception needs `#[expect(…, reason = "…")]`.
 - Keep the Rust core offline and shared by the CLI and WASM. Keep release discovery in the separate scraper.
 - The build compiles the norms into the engine with `tools/rules`. Never commit or publish
-  `norms.rs`, or any binary, WASM module or package built from it.
+  `norms.rs`, `norms.bin`, or any binary, WASM module or package built from it.
 - Never commit vendor files, reports or real declarations. Keep results explicitly incomplete.

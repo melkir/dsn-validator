@@ -633,8 +633,13 @@ fn closing_the_window_asks_once_about_all_files() {
 #[test]
 fn a_file_that_cannot_be_saved_keeps_the_window_open() {
     let mut window = sample();
+    age(&window.path);
     window.retype(42, "31011990", Key::Enter);
+    // With the same time, the window does not read the file again before it saves.
+    let written = fs::metadata(&window.path).unwrap().modified().unwrap();
     fs::write(&window.path, "other").unwrap();
+    let file = fs::File::options().write(true).open(&window.path).unwrap();
+    file.set_modified(written).unwrap();
     window.app.closing = Some(Closing::Asked(Target::Window));
     window.settle();
     window.click(Role::Button, "Enregistrer");

@@ -4,7 +4,7 @@ import { $ } from "bun"
 import { createValidator, type Validator } from "../js/index.ts"
 
 /** The pinned releases, from mise.toml. */
-const RELEASES = (process.env["DSN_RELEASES"] ?? "").split(" ")
+export const RELEASES: string[] = (process.env["DSN_RELEASES"] ?? "").split(" ")
 const CACHE = ".cache/reports"
 /** Without network. A lighter compiler shortens the start of Java. */
 const OPTIONS = ["--env", "JAVA_TOOL_OPTIONS=-XX:TieredStopAtLevel=1 -XX:+UseSerialGC", "--network", "none", "--hostname", "dsn", "--add-host", "dsn:127.0.0.1"]
@@ -22,22 +22,25 @@ export async function validator(): Promise<Validator> {
   return createValidator(new WebAssembly.Module(wasm))
 }
 
-async function identify(release: string): Promise<[string, string]> {
-  const id = await $`docker image inspect -f {{.Id}} dsn-val:${release}`.text()
-  return [release, id.trim()]
+/** How many containers Docker can run at once. One if it is stopped, which is enough for saved reports. */
+export async function processors(): Promise<number> {
+  return Number(await $`docker info -f {{.NCPU}}`.nothrow().quiet().text()) || 1
 }
 
-/** The Docker image of each release. */
-export async function images(): Promise<Map<string, string>> {
-  return new Map(await Promise.all(RELEASES.map(identify)))
+/** What makes the reports of a release. The id of its image is another one after each build. */
+async function origin(release: string): Promise<string> {
+  const sums = await Bun.file("reference/SHA256SUMS").text()
+  const sum = sums.split("\n").find(line => line.includes(`-${release}.zip`))
+  if (sum === undefined) throw new Error(`No checksum for ${release}`)
+  return sum + (await Bun.file("reference/Dockerfile").text())
 }
 
-export async function reference(image: string, file: string): Promise<Reference> {
-  const key = new Bun.CryptoHasher("sha256").update(image).update(await Bun.file(file).bytes())
+export async function reference(release: string, file: string): Promise<Reference> {
+  const key = new Bun.CryptoHasher("sha256").update(await origin(release)).update(await Bun.file(file).bytes())
   const path = `${CACHE}/${key.digest("hex")}.xml`
   // Rules on birth dates depend on the current year.
   const saved = await stat(path).catch(() => undefined)
-  if (saved?.mtime.getUTCFullYear() !== new Date().getUTCFullYear()) await run(image, file, path)
+  if (saved?.mtime.getUTCFullYear() !== new Date().getUTCFullYear()) await run(`dsn-val:${release}`, file, path)
   return parse(await Bun.file(path).text(), file)
 }
 

@@ -5,7 +5,7 @@
 //! declaration is corrected.
 use crate::{groups::grouped, print, printable, read, review, year};
 use anyhow::{Context, Result, bail, ensure};
-use dsn_validator::{Correction, Diagnostic, Edit, Norm, Report, describe, replace};
+use dsn_validator::{Correction, Diagnostic, Edit, Norm, Report, decode, describe, replace};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::{
@@ -126,25 +126,24 @@ fn line(input: &[u8], number: usize) -> Result<String> {
     let mut lines = input.split(|b| *b == b'\n');
     let line = number.checked_sub(1).and_then(|index| lines.nth(index));
     let line = line.with_context(|| format!("line {number} does not exist"))?;
-    let line: String = line.trim_ascii_end().iter().copied().map(char::from).collect();
-    Ok(printable(&line))
+    Ok(printable(&decode(line.trim_ascii_end())))
 }
 
 /// The changed lines, without their values.
-fn changes(correction: &Correction) -> Value {
+fn changes(correction: &Correction<'_>) -> Value {
     let first = correction.changes.iter().take(REVIEWED);
     let first = first.map(|c| json!({"line": c.line, "field": c.field, "automatic": c.reason}));
     json!({"count": correction.changes.len(), "first": first.collect::<Value>()})
 }
 
 /// A correction without any declared value.
-fn summary(correction: &Correction) -> Value {
+fn summary(correction: &Correction<'_>) -> Value {
     let list = |found: &[Diagnostic]| {
         let first = found.get(..REVIEWED).unwrap_or(found);
         json!({"count": found.len(), "first": first})
     };
     json!({
-        "outcome": correction.outcome,
+        "outcome": correction.corrected().outcome,
         "changes": changes(correction),
         "resolved": list(&correction.resolved),
         "introduced": list(&correction.introduced),
@@ -165,7 +164,7 @@ fn problems(report: &Report) -> Value {
 }
 
 /// Apply the edits of the assistant, or without any, what needs no choice.
-fn correct(input: &[u8], edits: &[Edit]) -> Result<Correction> {
+fn correct<'a>(input: &'a [u8], edits: &[Edit]) -> Result<Correction<'a>> {
     let norm = Norm::of(input);
     match edits {
         [] => norm.fix(input, year()),

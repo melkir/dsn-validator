@@ -31,21 +31,32 @@ do not prove parity on every declaration.
 - **One engine for both years.** Each file names its norm. Both are in the program, and
   what they share is there once. `Edition` marks the few places where
   the validators themselves behave differently.
-- **Compile the rules.** The build turns the official norms into CEL, then into Rust.
+- **Compile the rules.** The build turns the official norms into Rust.
   The interpreter needed the 8 MB of each norm at run time and took most of a normal
   check to read them. Now a small file takes 3 ms instead of 36, in 5 MB of memory
   instead of 32, and nothing has to be installed. Whole files are otherwise about 10%
   faster. The WASM module grew from 0.50 to 0.75 MB compressed. A new release needs a
   new build.
-- **CEL between the norm and Rust.** It is a public language that people can read, and
-  the only input of the code generator, so rules could one day be written in it
-  instead of read from the norm. Two things differ from standard CEL to
-  reproduce DSN-Val: a comparison with an absent value is false, and an unusable value
-  skips the rule. A CEL interpreter is not in the program.
-- **Fast enough.** `mise run bench` finds it 35 to 175 times faster than DSN-Val, from 100 to
-  10,000 employees. The last size takes 1.3 s instead of 86, and more memory for Java
-  does not help. Numbers instead of texts for
-  the fields could save up to a third of a check, but would touch every rule.
+- **No language between the norm and Rust.** The build wrote each condition in CEL, a public
+  language, then read it back. Nobody wrote rules in it: the official files stay the source, so
+  that a new release brings its changes by itself, and so that the repository holds none of them.
+  Without this step, the same functions need less than half of the code and 17 fewer crates.
+- **Fast enough.** `mise run bench` finds it 130 to 380 times faster than DSN-Val, from 100 to
+  10,000 employees. The last size takes 0.3 s instead of 87, and more memory for Java
+  does not help.
+- **Numbers instead of texts for the fields.** The build numbers every field and block, so
+  that rules compare and look up numbers. A search starts where the last one of the same
+  field ended, as checks go through the file in order. Large files take a third of the time
+  that they took with texts.
+- **Lines that point into the file.** The engine keeps 20 bytes per line and one record per
+  block. Only the values with accents or control characters are copied, or every value if the
+  file is not UTF-8: then reading a value never checks its text again. 10,000 employees
+  take less than half of the memory that they took with a larger record per line. Checking one
+  employee at a time would save more, but rules look at the whole declaration, so it is not
+  worth the risk at this size.
+- **Several files at once, each on one core.** Eight files of 10,000 employees take 0.6 s on
+  eight cores instead of 2.7, with the memory of eight files. One file stays on one core, as
+  rules look at the whole declaration.
 - **Read the norm of DSN-Val itself.** The public workbooks have the fields and
   the messages, but not the conditions. The build reads the original file,
   so there is no format of our own to keep in step.

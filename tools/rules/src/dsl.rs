@@ -43,7 +43,7 @@ pub enum Value {
     Required(Box<Value>),
     Apply(Function, Box<Value>),
     Concat(Box<[Value; 2]>),
-    /// An operator that CEL writes the same way.
+    /// The function of Rust for an operator.
     Math(&'static str, Box<[Value; 2]>),
     Sum(Path),
     DaysBetween(Box<[Value; 2]>),
@@ -74,7 +74,7 @@ pub enum Quantifier {
 
 #[derive(Clone)]
 pub enum Expr {
-    /// An operator of CEL. False when a value is absent, even for inequality.
+    /// The test of `Ordering` to make. False when a value is absent, even for inequality.
     Compare(Kind, &'static str, [Value; 2]),
     In(Kind, Value, Vec<String>),
     Lookup(String, Value),
@@ -267,13 +267,13 @@ fn apply(function: Function, value: Value) -> Value {
 }
 
 fn compare(left: (Value, Kind), operator: &str, right: (Value, Kind)) -> Result<Expr> {
-    let symbol = match operator {
-        "=" => "==",
-        "!=" => "!=",
-        "<" => "<",
-        "<=" => "<=",
-        ">" => ">",
-        ">=" => ">=",
+    let holds = match operator {
+        "=" => "is_eq",
+        "!=" => "is_ne",
+        "<" => "is_lt",
+        "<=" => "is_le",
+        ">" => "is_gt",
+        ">=" => "is_ge",
         _ => bail!("cannot use {operator} on values"),
     };
     // DSN-Val compares the texts of two fields unless their order matters.
@@ -289,17 +289,17 @@ fn compare(left: (Value, Kind), operator: &str, right: (Value, Kind)) -> Result<
     if parts.iter().any(shifted) {
         parts = parts.map(|value| Value::Required(value.into()));
     }
-    Ok(Expr::Compare(kind.unwrap_or(Kind::Text), symbol, parts))
+    Ok(Expr::Compare(kind.unwrap_or(Kind::Text), holds, parts))
 }
 
-fn math(left: (Value, Kind), operator: &'static str, right: (Value, Kind)) -> Term {
+fn math(left: (Value, Kind), function: &'static str, right: (Value, Kind)) -> Term {
     let parts = [left.0, right.0];
     let (parts, kind) = if [left.1, right.1].contains(&Kind::Digits) {
         (parts, Kind::Digits)
     } else {
         (parts.map(|v| Value::Required(Box::new(v))), Kind::Number)
     };
-    Term::Value(Value::Math(operator, parts.into()), kind)
+    Term::Value(Value::Math(function, parts.into()), kind)
 }
 
 fn combine(left: Term, operator: &str, right: Term) -> Result<Term> {
@@ -309,10 +309,10 @@ fn combine(left: Term, operator: &str, right: Term) -> Result<Term> {
         (Bool(left), "=" | "<=>", Bool(right)) => Bool(Expr::Iff([left, right].into())),
         (Block(left), "=", Block(right)) => Bool(Expr::SameBlock(left, right)),
         (Block(left), "!=", Block(right)) => Bool(Expr::Not(Expr::SameBlock(left, right).into())),
-        (Value(a, x), "+", Value(b, y)) => math((a, x), "+", (b, y)),
-        (Value(a, x), "-", Value(b, y)) => math((a, x), "-", (b, y)),
-        (Value(a, x), "*", Value(b, y)) => math((a, x), "*", (b, y)),
-        (Value(a, x), "/", Value(b, y)) => math((a, x), "/", (b, y)),
+        (Value(a, x), "+", Value(b, y)) => math((a, x), "Add::add", (b, y)),
+        (Value(a, x), "-", Value(b, y)) => math((a, x), "Sub::sub", (b, y)),
+        (Value(a, x), "*", Value(b, y)) => math((a, x), "Mul::mul", (b, y)),
+        (Value(a, x), "/", Value(b, y)) => math((a, x), "Div::div", (b, y)),
         (Value(a, x), _, Value(b, y)) => Bool(compare((a, x), operator, (b, y))?),
         _ => bail!("cannot use {operator} here"),
     })
@@ -554,10 +554,10 @@ impl<'a> Parser<'a> {
             }
             "sameMonth" => {
                 let months = self.pair()?.map(|date| apply(MonthYear, date));
-                Bool(Expr::Compare(Kind::Text, "==", months))
+                Bool(Expr::Compare(Kind::Text, "is_eq", months))
             }
             // Despite its name, this function requires a strictly later month.
-            "isDateMMAAAALaterOrEqual" => Bool(Expr::Compare(Kind::Month, ">", self.pair()?)),
+            "isDateMMAAAALaterOrEqual" => Bool(Expr::Compare(Kind::Month, "is_gt", self.pair()?)),
             "isValidPeriodeAffectationCode" => Bool(Expr::AllocationPeriod(self.pair()?)),
             "otherFieldinConteneur" => {
                 ensure!(self.argument()?.path()? == self.owner, "expected $root");

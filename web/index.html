@@ -16,7 +16,7 @@
     <main>
     <div class="hero">
     <h1>Vos DSN contrôlées en un instant</h1>
-    <p class="lead">Les règles de DSN‑Val, sur votre ordinateur. 1 000 salariés en moins de 0,2 seconde.</p>
+    <p class="lead">Les règles de DSN‑Val, sur votre ordinateur. 10 000 salariés en 0,3 seconde.</p>
     <div class="actions"><pre class="command"><span>$</span> dsn check juin.dsn</pre><a class="main" href="#commandes">Voir les commandes</a></div>
     </div>
 
@@ -130,35 +130,29 @@ Contrôle partiel. Seul DSN-Val fait foi.</pre></div>
     </fieldset>
     <div class="files">
     <div data-example="dossier"><p>dossier.js</p><pre><span class="key">import</span> { glob, readFile } <span class="key">from</span> <span class="text">"node:fs/promises"</span>
-<span class="key">import</span> { load } <span class="key">from</span> <span class="text">"dsn-validator"</span>
-
-<span class="key">const</span> validator = <span class="key">await</span> <span class="call">load</span>()
+<span class="key">import</span> { check } <span class="key">from</span> <span class="text">"dsn-validator"</span>
 
 <span class="key">for</span> <span class="key">await</span> (<span class="key">const</span> path <span class="key">of</span> <span class="call">glob</span>(<span class="text">"dsn/*.dsn"</span>)) {
-  <span class="key">const</span> { diagnostics } = validator.<span class="call">check</span>(<span class="key">await</span> <span class="call">readFile</span>(path))
+  <span class="key">const</span> { diagnostics } = <span class="call">check</span>(<span class="key">await</span> <span class="call">readFile</span>(path))
   console.<span class="call">log</span>(path, diagnostics.length, <span class="text">"erreur(s)"</span>)
 }</pre><pre class="result">dsn/juin.dsn 4 erreur(s)
 dsn/mai.dsn 1 erreur(s)</pre></div>
     <div data-example="corriger"><p>corriger.js</p><pre><span class="key">import</span> { readFile, writeFile } <span class="key">from</span> <span class="text">"node:fs/promises"</span>
-<span class="key">import</span> { load } <span class="key">from</span> <span class="text">"dsn-validator"</span>
+<span class="key">import</span> { fix } <span class="key">from</span> <span class="text">"dsn-validator"</span>
 
-<span class="key">const</span> validator = <span class="key">await</span> <span class="call">load</span>()
-
-<span class="key">const</span> { output, changes, diagnostics } = validator.<span class="call">fix</span>(<span class="key">await</span> <span class="call">readFile</span>(<span class="text">"juin.dsn"</span>))
+<span class="key">const</span> { output, changes, diagnostics } = <span class="call">fix</span>(<span class="key">await</span> <span class="call">readFile</span>(<span class="text">"juin.dsn"</span>))
 <span class="key">await</span> <span class="call">writeFile</span>(<span class="text">"juin.dsn"</span>, output)
 
 console.<span class="call">log</span>(changes.length, <span class="text">"ligne(s) corrigée(s)"</span>)
 console.<span class="call">log</span>(diagnostics.length, <span class="text">"erreur(s) restante(s)"</span>)</pre><pre class="result">1 ligne(s) corrigée(s)
 0 erreur(s) restante(s)</pre></div>
-    <div data-example="serveur"><p>serveur.js</p><pre><span class="key">import</span> { load } <span class="key">from</span> <span class="text">"dsn-validator"</span>
-
-<span class="key">const</span> validator = <span class="key">await</span> <span class="call">load</span>()
+    <div data-example="serveur"><p>serveur.js</p><pre><span class="key">import</span> { check } <span class="key">from</span> <span class="text">"dsn-validator"</span>
 
 Bun.<span class="call">serve</span>({
   port: 3000,
   routes: {
     <span class="text">"/check"</span>: {
-      POST: <span class="key">async</span> request =&gt; Response.<span class="call">json</span>(validator.<span class="call">check</span>(<span class="key">await</span> request.<span class="call">bytes</span>())),
+      POST: <span class="key">async</span> request =&gt; Response.<span class="call">json</span>(<span class="call">check</span>(<span class="key">await</span> request.<span class="call">bytes</span>())),
     },
   },
 })</pre><details class="result"><summary>$ curl -s --data-binary @juin.dsn localhost:3000/check | jq</summary><pre>{
@@ -177,11 +171,9 @@ Bun.<span class="call">serve</span>({
   ],
   "skipped": []
 }</pre></details></div>
-    <div data-example="rubrique"><p>rubrique.js</p><pre><span class="key">import</span> { load } <span class="key">from</span> <span class="text">"dsn-validator"</span>
+    <div data-example="rubrique"><p>rubrique.js</p><pre><span class="key">import</span> { describe } <span class="key">from</span> <span class="text">"dsn-validator"</span>
 
-<span class="key">const</span> validator = <span class="key">await</span> <span class="call">load</span>()
-
-<span class="key">const</span> [{ name, allowed_values, meanings }] = validator.<span class="call">describe</span>(<span class="text">"S21.G00.40.007"</span>)
+<span class="key">const</span> [{ name, allowed_values, meanings }] = <span class="call">describe</span>(<span class="text">"S21.G00.40.007"</span>)
 
 console.<span class="call">log</span>(name)
 <span class="key">for</span> (<span class="key">const</span> [index, value] <span class="key">of</span> allowed_values.<span class="call">entries</span>()) {

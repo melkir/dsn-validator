@@ -6,7 +6,8 @@ import { $ } from "bun"
 /** The license texts of the crates compiled into the WASM module. */
 async function notices(): Promise<string> {
   const tree = $`cargo tree --offline --locked --edges normal,no-proc-macro --target wasm32-unknown-unknown --prefix none --no-dedupe --format ${"{p}"}`
-  const crates = new Set((await tree.text()).trim().split("\n").slice(1))
+  // Those of this project show their folder, and have its license.
+  const crates = new Set((await tree.text()).trim().split("\n").filter(crate => !crate.includes(" (")))
   const { CARGO_HOME = `${homedir()}/.cargo` } = process.env
   const registry = `${CARGO_HOME}/registry/src`
   const [index] = await readdir(registry)
@@ -36,8 +37,7 @@ await cp(`${sysroot}/share/doc/rust/COPYRIGHT-library.html`, "dist/NOTICES-rust.
 await cp("target/wasm32-unknown-unknown/dist/dsn_validator.wasm", "dist/dsn_validator.wasm")
 
 // The package works as it will be installed.
-const { load } = await import(`${process.cwd()}/dist/node.js`)
-const validator = await load()
+const validator = await import(`${process.cwd()}/dist/node.js`)
 for (const [file, norm] of [["valid", "P26V01"], ["2027/rights-ok", "P27V01"]]) {
   const report = validator.check(await Bun.file(`tests/cases/${file}.dsn`).bytes())
   if (report.norm !== norm || report.outcome === "not_checked") throw new Error(`The package does not work with ${norm}`)

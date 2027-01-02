@@ -1,15 +1,8 @@
 //! What a check found.
 use crate::norm::{Block, Edition};
+pub use dsn_norms::Severity;
 use serde::Serialize;
 use std::{borrow::Cow, collections::BTreeSet};
-
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Severity {
-    /// DSN-Val rejects the declaration.
-    Error,
-    Warning,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -60,10 +53,19 @@ pub(crate) enum Obstacle {
     UnknownNorm,
     /// It names its norm several times, as several files put together do.
     Joined,
+    /// The positions of its values do not fit.
+    TooLarge,
 }
 
-pub(crate) const UTF8: &str = "Le fichier est en UTF-8, mais une DSN se lit en ISO-8859-1. \
-                               Enregistrez-le avec cet encodage.";
+macro_rules! utf8 {
+    () => {
+        "Le fichier est en UTF-8, mais une DSN se lit en ISO-8859-1. Enregistrez-le avec cet \
+         encodage."
+    };
+}
+
+/// What to do about a file in another encoding.
+pub const UTF8: &str = utf8!();
 
 impl Report {
     fn new(outcome: Outcome, edition: Edition, notice: &'static str) -> Self {
@@ -80,8 +82,7 @@ impl Report {
     /// Without any problem yet.
     pub(crate) fn started(edition: Edition, utf8: bool) -> Self {
         let notice = if utf8 {
-            "Contrôle partiel. Seul DSN-Val fait foi. Le fichier est en UTF-8, mais une DSN se lit \
-             en ISO-8859-1. Enregistrez-le avec cet encodage."
+            concat!("Contrôle partiel. Seul DSN-Val fait foi. ", utf8!())
         } else {
             "Contrôle partiel. Seul DSN-Val fait foi."
         };
@@ -97,6 +98,7 @@ impl Report {
                 "Déclaration non contrôlée. Le fichier indique plusieurs fois sa version de la \
                  norme, comme plusieurs envois réunis. Contrôlez-les séparément."
             }
+            Obstacle::TooLarge => "Déclaration non contrôlée. Le fichier dépasse 2 Gio.",
         };
         Self::new(Outcome::NotChecked, edition, notice)
     }

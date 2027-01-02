@@ -1,9 +1,10 @@
 //! Rules that DSN-Val writes in Java rather than in the language of the norm.
 use crate::{
-    check::HEADER,
-    date,
-    norm::{DECLARATION, numeric},
-    tree::Tree,
+    check, date,
+    id::{Id, id},
+    input::Field,
+    norm::{self, numeric},
+    tree::{At, Tree},
 };
 use bigdecimal::BigDecimal;
 use jiff::civil::Date;
@@ -12,7 +13,7 @@ use std::collections::BTreeMap;
 pub enum Verdict {
     Pass,
     /// The field or block to report.
-    Fail(usize),
+    Fail(At),
     /// DSN-Val reports the failure without a field or a line.
     Unplaced,
     /// The rule needs a value that is not usable.
@@ -20,23 +21,25 @@ pub enum Verdict {
 }
 
 /// Judges one block of the file.
-pub type Rule = fn(&Tree<'_>, usize) -> Verdict;
+pub type Rule = fn(&Tree<'_>, At) -> Verdict;
 
-const EMPLOYEE: &str = "S21.G00.30";
-const CONTRACT: &str = "S21.G00.40";
-const CONTRACT_ID: &str = "S21.G00.40.009";
-const CHANGE: &str = "S21.G00.41";
-const PAYMENT: &str = "S21.G00.50";
-const PAY: &str = "S21.G00.51";
-const PAID_CONTRACT: &str = "S21.G00.51.010";
-const PAY_KIND: &str = "S21.G00.51.011";
+const HEADER: Id = id!(check::HEADER);
+const DECLARATION: Id = id!(norm::DECLARATION);
+const EMPLOYEE: Id = id!("S21.G00.30");
+const CONTRACT: Id = id!("S21.G00.40");
+const CONTRACT_ID: Id = id!("S21.G00.40.009");
+const CHANGE: Id = id!("S21.G00.41");
+const PAYMENT: Id = id!("S21.G00.50");
+const PAY: Id = id!("S21.G00.51");
+const PAID_CONTRACT: Id = id!("S21.G00.51.010");
+const PAY_KIND: Id = id!("S21.G00.51.011");
 
-fn fail_at(found: Option<usize>) -> Verdict {
+fn fail_at(found: Option<At>) -> Verdict {
     found.map_or(Verdict::Pass, Verdict::Fail)
 }
 
 /// A total that is not a number counts as zero.
-fn total(tree: &Tree<'_>, block: usize, id: &str, expected: usize) -> Verdict {
+fn total(tree: &Tree<'_>, block: At, id: Id, expected: usize) -> Verdict {
     let number = |text: &str| numeric(text).then(|| text.parse::<BigDecimal>().ok()).flatten();
     let expected = u64::try_from(expected).map_or_default(BigDecimal::from);
     match tree.first(block, id) {
@@ -46,60 +49,62 @@ fn total(tree: &Tree<'_>, block: usize, id: &str, expected: usize) -> Verdict {
 }
 
 /// Every line counts, up to the end of the block that holds the total.
-pub fn field_total(tree: &Tree<'_>, trailer: usize) -> Verdict {
-    const TOTAL: &str = "S90.G00.90.001";
-    match (tree.first(trailer, TOTAL), tree.first(trailer, "S90.G00.90.002")) {
+pub fn field_total(tree: &Tree<'_>, trailer: At) -> Verdict {
+    const TOTAL: Id = id!("S90.G00.90.001");
+    match (tree.first(trailer, TOTAL), tree.first(trailer, id!("S90.G00.90.002"))) {
         (None, _) => Verdict::Pass,
         (Some(at), None) => Verdict::Fail(at),
-        _ => total(tree, trailer, TOTAL, tree.block(trailer).last().map_or(0, |field| field.line)),
+        _ => total(tree, trailer, TOTAL, tree.block(trailer).last().map_or(0, Field::line)),
     }
 }
 
 /// The declarations of a file without a header are not counted.
-pub fn declaration_total(tree: &Tree<'_>, trailer: usize) -> Verdict {
+pub fn declaration_total(tree: &Tree<'_>, trailer: At) -> Verdict {
     if tree.all(HEADER).is_empty() {
         return Verdict::Pass;
     }
-    total(tree, trailer, "S90.G00.90.002", tree.all(DECLARATION).len())
+    total(tree, trailer, id!("S90.G00.90.002"), tree.all(DECLARATION).len())
 }
 
 /// The month of a date field.
-fn month(tree: &Tree<'_>, block: usize, id: &str) -> Option<Date> {
+fn month(tree: &Tree<'_>, block: At, id: Id) -> Option<Date> {
     date::parse(tree.value(block, id)?).map(Date::first_of_month)
 }
 
 /// The month that the declaration around a block is about.
-fn declared_month(tree: &Tree<'_>, block: usize) -> Option<Date> {
-    month(tree, tree.above(block, DECLARATION)?, "S20.G00.05.005")
+fn declared_month(tree: &Tree<'_>, block: At) -> Option<Date> {
+    month(tree, tree.above(block, DECLARATION)?, id!("S20.G00.05.005"))
 }
 
-fn declaration_kind<'a>(tree: &'a Tree<'_>, block: usize) -> Option<&'a str> {
-    tree.value(tree.above(block, DECLARATION)?, "S20.G00.05.001")
+fn declaration_kind<'a>(tree: &'a Tree<'_>, block: At) -> Option<&'a str> {
+    tree.value(tree.above(block, DECLARATION)?, id!("S20.G00.05.001"))
 }
 
 /// A change modifies one attribute, besides its dates and depth.
-fn attributes<'a>(tree: &'a Tree<'_>, change: usize) -> impl Iterator<Item = &'a str> {
-    let fields = tree.block(change).iter().map(|field| field.id);
+fn attributes<'a>(tree: &'a Tree<'_>, change: At) -> impl Iterator<Item = &'a str> {
+    let fields = tree.ids(change);
     fields.filter(|id| {
         let details = ["001", "012", "014", "021", "028", "054"];
         !details.iter().any(|detail| id.ends_with(detail))
     })
 }
 
-pub fn single_change(tree: &Tree<'_>, change: usize) -> Verdict {
+pub fn single_change(tree: &Tree<'_>, change: At) -> Verdict {
     match attributes(tree, change).nth(1) {
         None => Verdict::Pass,
-        Some(_) => tree.first(change, "S21.G00.41.001").map_or(Verdict::Unplaced, Verdict::Fail),
+        Some(_) => {
+            tree.first(change, id!("S21.G00.41.001")).map_or(Verdict::Unplaced, Verdict::Fail)
+        }
     }
 }
 
 /// The earliest change of each attribute states how far back it goes, and the
 /// others do not.
-pub fn change_depth(tree: &Tree<'_>, contract: usize) -> Verdict {
+pub fn change_depth(tree: &Tree<'_>, contract: At) -> Verdict {
     let changes = tree.within(contract, CHANGE);
-    let attribute = |change: usize| attributes(tree, change).next();
-    let date = |change| date::parse(tree.value(change, "S21.G00.41.001")?);
-    let depth = |change| tree.first(change, "S21.G00.41.028");
+    let attribute = |change: At| attributes(tree, change).next();
+    let date = |change| date::parse(tree.value(change, id!("S21.G00.41.001"))?);
+    let depth = |change| tree.first(change, id!("S21.G00.41.028"));
     let rivals = |change| {
         let wanted = attribute(change);
         let same = changes.iter().copied().filter(move |other| attribute(*other) == wanted);
@@ -109,9 +114,9 @@ pub fn change_depth(tree: &Tree<'_>, contract: usize) -> Verdict {
         return Verdict::Skip;
     }
     // Of two changes on the same date, the first with a depth wins, or the last.
-    let rank = |change: &usize| match depth(*change) {
-        Some(_) => (date(*change), 0, *change),
-        None => (date(*change), 1, usize::MAX - change),
+    let rank = |change: &At| match depth(*change) {
+        Some(_) => (date(*change), 0, change.0),
+        None => (date(*change), 1, !change.0),
     };
     let first = |change| rivals(change).min_by_key(rank);
     // Report only the last offending change in file order, regardless of date.
@@ -122,10 +127,10 @@ pub fn change_depth(tree: &Tree<'_>, contract: usize) -> Verdict {
 }
 
 /// A payment is in the declared month, unless its net amount was already paid.
-pub fn payment_month(tree: &Tree<'_>, employee: usize) -> Verdict {
-    const DATE: &str = "S21.G00.50.001";
-    let establishment = tree.above(employee, "S21.G00.11");
-    let postal = establishment.and_then(|at| tree.value(at, "S21.G00.11.004"));
+pub fn payment_month(tree: &Tree<'_>, employee: At) -> Verdict {
+    const DATE: Id = id!("S21.G00.50.001");
+    let establishment = tree.above(employee, id!("S21.G00.11"));
+    let postal = establishment.and_then(|at| tree.value(at, id!("S21.G00.11.004")));
     // One without a date is only reported as such.
     let payments = tree.within(employee, PAYMENT).iter();
     let payments: Vec<_> = payments.filter(|at| tree.first(**at, DATE).is_some()).collect();
@@ -142,7 +147,7 @@ pub fn payment_month(tree: &Tree<'_>, employee: usize) -> Verdict {
     };
     let later = months.iter().any(|month| *month > declared);
     let settled = |payment| {
-        let kinds = tree.within(payment, "S21.G00.58.003").iter();
+        let kinds = tree.within(payment, id!("S21.G00.58.003")).iter();
         kinds.map(|at| tree.text(*at)).any(|kind| kind == "03")
     };
     let mut dated = payments.iter().zip(months);
@@ -153,7 +158,7 @@ pub fn payment_month(tree: &Tree<'_>, employee: usize) -> Verdict {
 }
 
 /// Each contract paid in a monthly declaration has every main kind of pay.
-pub fn pay_kinds(tree: &Tree<'_>, declaration: usize) -> Verdict {
+pub fn pay_kinds(tree: &Tree<'_>, declaration: At) -> Verdict {
     const REQUIRED: [&str; 4] = ["001", "002", "003", "010"];
     const ADDITIONAL: [&str; 10] =
         ["012", "013", "016", "017", "018", "019", "020", "021", "022", "023"];
@@ -161,12 +166,12 @@ pub fn pay_kinds(tree: &Tree<'_>, declaration: usize) -> Verdict {
         return Verdict::Pass;
     }
     let kind = |pay| tree.value(pay, PAY_KIND).unwrap_or_default();
-    let concerned = |pay: usize, key: &str| {
+    let concerned = |pay: At, key: &str| {
         let employee = tree.above(pay, EMPLOYEE).unwrap_or(declaration);
         let mut contracts = tree.within(employee, CONTRACT).iter();
         contracts.any(|contract| {
             tree.value(*contract, CONTRACT_ID) == Some(key)
-                && tree.value(*contract, "S21.G00.40.007") != Some("93")
+                && tree.value(*contract, id!("S21.G00.40.007")) != Some("93")
         })
     };
     let mut pays = tree.within(declaration, PAY).iter().copied();
@@ -186,8 +191,8 @@ pub fn pay_kinds(tree: &Tree<'_>, declaration: usize) -> Verdict {
 
 /// A paid contract measured in hours or days states an activity, unless it
 /// ended before the declared month.
-pub fn activity(tree: &Tree<'_>, employee: usize) -> Verdict {
-    const UNIT: &str = "S21.G00.40.011";
+pub fn activity(tree: &Tree<'_>, employee: At) -> Verdict {
+    const UNIT: Id = id!("S21.G00.40.011");
     let declared = declared_month(tree, employee);
     let mut concerned = BTreeMap::new();
     for contract in tree.within(employee, CONTRACT) {
@@ -197,11 +202,11 @@ pub fn activity(tree: &Tree<'_>, employee: usize) -> Verdict {
         if matches!(tree.value(*contract, UNIT), Some("10" | "12")) {
             concerned.insert(key, tree.first(*contract, UNIT));
         }
-        let mut ends = tree.within(*contract, "S21.G00.62").iter();
+        let mut ends = tree.within(*contract, id!("S21.G00.62")).iter();
         // A missing or invalid end date counts as an earlier end for this check.
         let ended = ends.any(|end| {
-            let month = month(tree, *end, "S21.G00.62.001");
-            tree.value(*end, "S21.G00.62.002") != Some("099")
+            let month = month(tree, *end, id!("S21.G00.62.001"));
+            tree.value(*end, id!("S21.G00.62.002")) != Some("099")
                 && declared.is_some_and(|declared| month.is_none_or(|month| month < declared))
         });
         if ended {
@@ -210,24 +215,24 @@ pub fn activity(tree: &Tree<'_>, employee: usize) -> Verdict {
     }
     let pays = tree.within(employee, PAY);
     let paid = |key| pays.iter().filter(move |pay| tree.value(**pay, PAID_CONTRACT) == Some(key));
-    let active = |pay: &usize| !tree.within(*pay, "S21.G00.53").is_empty();
+    let active = |pay: &At| !tree.within(*pay, id!("S21.G00.53")).is_empty();
     concerned.retain(|key, _| paid(key).next().is_some() && !paid(key).any(active));
     fail_at(concerned.into_values().flatten().min())
 }
 
 /// A contribution base relies on a contract that declares a pension fund.
-fn base(tree: &Tree<'_>, employee: usize, termination: bool, general: bool) -> Verdict {
-    const KIND: &str = "S21.G00.78.001";
+fn base(tree: &Tree<'_>, employee: At, termination: bool, general: bool) -> Verdict {
+    const KIND: Id = id!("S21.G00.78.001");
     if (declaration_kind(tree, employee) == Some("07")) != termination {
         return Verdict::Pass;
     }
-    let funded = |contract: usize| {
+    let funded = |contract: At| {
         let codes = |id| tree.within(contract, id).iter().map(|at| tree.text(*at));
-        let former = codes("S21.G00.41.023").filter(|_| !termination);
+        let former = codes(id!("S21.G00.41.023")).filter(|_| !termination);
         let special = |code: &str| code.len() == 2 && ("01"..="37").contains(&code);
         let digits = |code: &str| code.bytes().all(|b| b.is_ascii_digit());
         let accepted = |code: &str| general || special(code) && digits(code);
-        codes("S21.G00.40.022").any(accepted)
+        codes(id!("S21.G00.40.022")).any(accepted)
             || former.into_iter().any(|c| c == "99" || accepted(c))
     };
     let wrong = tree.within(employee, KIND).iter().copied().find(|at| {
@@ -241,7 +246,7 @@ fn base(tree: &Tree<'_>, employee: usize, termination: bool, general: bool) -> V
         let Some(pay) = pay.filter(|_| concerned) else {
             return false;
         };
-        let direct = tree.value(block, "S21.G00.78.006").filter(|_| !termination);
+        let direct = tree.value(block, id!("S21.G00.78.006")).filter(|_| !termination);
         let key = direct.or_else(|| tree.value(pay, PAID_CONTRACT));
         let contracts = tree.within(employee, CONTRACT).iter().copied();
         let mut contracts =
@@ -251,32 +256,32 @@ fn base(tree: &Tree<'_>, employee: usize, termination: bool, general: bool) -> V
     fail_at(wrong)
 }
 
-pub fn monthly_special_base(tree: &Tree<'_>, employee: usize) -> Verdict {
+pub fn monthly_special_base(tree: &Tree<'_>, employee: At) -> Verdict {
     base(tree, employee, false, false)
 }
 
-pub fn monthly_general_base(tree: &Tree<'_>, employee: usize) -> Verdict {
+pub fn monthly_general_base(tree: &Tree<'_>, employee: At) -> Verdict {
     base(tree, employee, false, true)
 }
 
-pub fn termination_special_base(tree: &Tree<'_>, employee: usize) -> Verdict {
+pub fn termination_special_base(tree: &Tree<'_>, employee: At) -> Verdict {
     base(tree, employee, true, false)
 }
 
-pub fn termination_general_base(tree: &Tree<'_>, employee: usize) -> Verdict {
+pub fn termination_general_base(tree: &Tree<'_>, employee: At) -> Verdict {
     base(tree, employee, true, true)
 }
 
 /// Use month end for an ongoing contract or reason 099. Missing required
 /// fields skip the check. An invalid boundary matches no period.
-fn contract_period(tree: &Tree<'_>, contract: usize) -> Option<[Option<Date>; 2]> {
-    let start = tree.value(contract, "S21.G00.40.001").filter(|start| !start.is_empty())?;
+fn contract_period(tree: &Tree<'_>, contract: At) -> Option<[Option<Date>; 2]> {
+    let start = tree.value(contract, id!("S21.G00.40.001")).filter(|start| !start.is_empty())?;
     let month_end = || declared_month(tree, contract).map(Date::last_of_month);
-    let end = match tree.first(contract, "S21.G00.62") {
+    let end = match tree.first(contract, id!("S21.G00.62")) {
         None => Some(month_end()?),
         Some(end) => {
-            let date = tree.value(end, "S21.G00.62.001")?;
-            match tree.value(end, "S21.G00.62.002")? {
+            let date = tree.value(end, id!("S21.G00.62.001"))?;
+            match tree.value(end, id!("S21.G00.62.002"))? {
                 "099" => Some(month_end()?),
                 _ => date::parse(date),
             }
@@ -288,25 +293,25 @@ fn contract_period(tree: &Tree<'_>, contract: usize) -> Option<[Option<Date>; 2]
 /// A contribution period falls within every contract of the employee that has
 /// its affiliation, unless this affiliation covers several contracts.
 /// Declarations of kind 07 may not name an affiliation here.
-pub fn attachment_period(tree: &Tree<'_>, base: usize) -> Verdict {
-    const END: &str = "S21.G00.78.003";
+pub fn attachment_period(tree: &Tree<'_>, base: At) -> Verdict {
+    const END: Id = id!("S21.G00.78.003");
     let value = |id| tree.value(base, id);
     let (Some("31"), Some(from), Some(to), Some(key), Some(employee)) = (
-        value("S21.G00.78.001"),
-        value("S21.G00.78.002"),
+        value(id!("S21.G00.78.001")),
+        value(id!("S21.G00.78.002")),
         tree.first(base, END),
-        value("S21.G00.78.005").filter(|key| !key.is_empty()),
+        value(id!("S21.G00.78.005")).filter(|key| !key.is_empty()),
         tree.above(base, EMPLOYEE),
     ) else {
         return Verdict::Pass;
     };
-    let same = |at: &&usize| {
-        let id = tree.value(**at, "S21.G00.70.012");
+    let same = |at: &&At| {
+        let id = tree.value(**at, id!("S21.G00.70.012"));
         id.is_some_and(|id| id.to_lowercase() == key.to_lowercase())
     };
     let affiliations: Vec<_> =
-        tree.within(employee, "S21.G00.70").iter().filter(same).copied().collect();
-    let shared = affiliations.iter().any(|at| tree.first(*at, "S21.G00.70.016").is_some());
+        tree.within(employee, id!("S21.G00.70")).iter().filter(same).copied().collect();
+    let shared = affiliations.iter().any(|at| tree.first(*at, id!("S21.G00.70.016")).is_some());
     if shared || declaration_kind(tree, base) == Some("07") {
         return Verdict::Pass;
     }

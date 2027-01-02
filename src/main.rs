@@ -11,12 +11,16 @@ use groups::{Advice, grouped};
 use jiff::{Timestamp, tz::Offset};
 use serde::Serialize;
 use std::{
+    collections::VecDeque,
     fmt::Write as _,
     fs::{self, File},
     io::{self, Read, Write},
+    num::NonZero,
+    panic::resume_unwind,
     path::{Path, PathBuf},
     process::ExitCode,
     sync::LazyLock,
+    thread::{self, ScopedJoinHandle},
 };
 
 /// Contrôle des déclarations DSN, hors ligne et partiel. Seul DSN-Val fait foi.
@@ -100,6 +104,12 @@ struct Row<'a> {
 
 /// Lines or values listed in one message.
 const LISTED: usize = 12;
+
+/// The first lines, and whether there are more.
+fn listed(lines: &[usize]) -> String {
+    let first: Vec<_> = lines.iter().take(LISTED).map(ToString::to_string).collect();
+    first.join(", ") + if lines.len() > LISTED { "…" } else { "" }
+}
 
 fn year() -> i32 {
     Offset::UTC.to_datetime(Timestamp::now()).year().into()
@@ -207,10 +217,29 @@ fn declarations(folder: &Path) -> Result<Vec<PathBuf>> {
     Ok(found)
 }
 
+/// Print what was found in a file, and return its code.
+fn show(found: Result<(String, Outcome)>) -> io::Result<u8> {
+    match found {
+        Ok((text, outcome)) => print(&text).map(|()| code(outcome)),
+        Err(error) => {
+            eprintln!("{error:#}");
+            Ok(2)
+        }
+    }
+}
+
+/// How many files to check at once. Corrections go one by one, so that no file changes
+/// before the previous ones are reported, or twice at once. So does standard input.
+fn at_once(options: &Check) -> usize {
+    if options.fix || options.files.iter().any(|file| file.as_os_str() == "-") {
+        return 1;
+    }
+    thread::available_parallelism().map_or(1, NonZero::get)
+}
+
 fn check(options: &Check) -> Result<u8> {
     // From the least to the most serious.
     const ORDER: [u8; 4] = [0, 1, 3, 2];
-    let mut worst = 0;
     let mut files = Vec::new();
     for path in &options.files {
         match path.is_dir().then(|| declarations(path)) {
@@ -219,19 +248,27 @@ fn check(options: &Check) -> Result<u8> {
             Some(Err(error)) => files.push(Err(error)),
         }
     }
-    for file in files {
-        let found = match file.and_then(|file| check_one(&file, options)) {
-            Ok((text, outcome)) => {
-                print(&text)?;
-                code(outcome)
-            }
-            Err(error) => {
-                eprintln!("{error:#}");
-                2
-            }
+    let limit = at_once(options);
+    let codes = thread::scope(|scope| {
+        let mut codes = Vec::new();
+        // The oldest comes first, to print the results in the order of the files.
+        let mut running = VecDeque::new();
+        let finish = |oldest: ScopedJoinHandle<'_, _>| {
+            show(oldest.join().unwrap_or_else(|panic| resume_unwind(panic)))
         };
-        worst = worst.max(ORDER.iter().position(|code| *code == found).unwrap_or(0));
-    }
+        for file in files {
+            if running.len() == limit {
+                codes.extend(running.pop_front().map(finish).transpose()?);
+            }
+            running.push_back(scope.spawn(|| check_one(&file?, options)));
+        }
+        for oldest in running {
+            codes.push(finish(oldest)?);
+        }
+        io::Result::Ok(codes)
+    })?;
+    let ranks = codes.iter().filter_map(|found| ORDER.iter().position(|code| code == found));
+    let worst = ranks.max().unwrap_or(0);
     Ok(ORDER.get(worst).copied().unwrap_or(2))
 }
 
@@ -241,7 +278,7 @@ fn printable(text: &str) -> String {
 }
 
 /// Each changed line, before and after.
-fn changes(correction: &Correction) -> Result<String> {
+fn changes(correction: &Correction<'_>) -> Result<String> {
     let mut text = String::new();
     for change in &correction.changes {
         writeln!(text, "Ligne {}", change.line)?;
@@ -258,7 +295,7 @@ fn changes(correction: &Correction) -> Result<String> {
 }
 
 /// Everything that a correction changes, for a person to review.
-fn review(correction: &Correction) -> Result<String> {
+fn review(correction: &Correction<'_>) -> Result<String> {
     let mut text = changes(correction)?;
     let lists = [("Résolu", &correction.resolved), ("Nouveau", &correction.introduced)];
     for (title, found) in lists.into_iter().filter(|(_, found)| !found.is_empty()) {
@@ -268,7 +305,7 @@ fn review(correction: &Correction) -> Result<String> {
             writeln!(text, "  ligne {}, {} : {message}", d.line.unwrap_or(1), d.code)?;
         }
     }
-    text += match correction.outcome {
+    text += match correction.corrected().outcome {
         Outcome::Errors => "Il reste des erreurs.",
         Outcome::NoErrors => "Aucune erreur parmi les règles contrôlées.",
         Outcome::NotChecked => "Déclaration non contrôlée.",

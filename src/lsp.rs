@@ -4,7 +4,7 @@
 //! offered, and the editor applies the one that the person chooses.
 use crate::{LISTED, groups::hint, year};
 use anyhow::Result;
-use dsn_validator::{Action, Change, Edit, Norm, Outcome, Severity, Usage};
+use dsn_validator::{Action, Change, Edit, Norm, Outcome, Severity, UTF8, Usage};
 use lsp_server::{Connection, Message, Notification, Request, Response};
 use lsp_types::{
     CodeAction, CodeActionKind, CodeActionOptions, CodeActionParams, CodeActionProviderCapability,
@@ -178,9 +178,7 @@ impl Document {
     /// Problems with the characters, which the engine cannot see.
     fn encoding(&self) -> Vec<Diagnostic> {
         if self.utf8 {
-            let text = "Le fichier est enregistré en UTF-8, mais une DSN se lit en ISO-8859-1. \
-                        Enregistrez-le avec cet encodage.";
-            return vec![diagnostic(Range::default(), DiagnosticSeverity::ERROR, text.into())];
+            return vec![diagnostic(Range::default(), DiagnosticSeverity::ERROR, UTF8.into())];
         }
         let lines = self.text.split('\n').enumerate();
         let foreign = lines.flat_map(|(number, line)| {

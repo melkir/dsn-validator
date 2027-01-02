@@ -245,6 +245,30 @@ fn a_folder_stands_for_its_declarations() {
 }
 
 #[test]
+fn files_checked_together_are_reported_in_order() {
+    let folder = tempfile::tempdir().unwrap();
+    let sample = std::fs::read("tests/sample.dsn").unwrap();
+    let paths: Vec<_> = (0..60).map(|n| folder.path().join(format!("{n:02}.dsn"))).collect();
+    for (n, path) in paths.iter().enumerate() {
+        // The first of each ten is not a declaration, and ends before the others.
+        std::fs::write(path, if n % 10 == 0 { b"" } else { sample.as_slice() }).unwrap();
+    }
+    let missing = folder.path().join("missing.dsn");
+    let mut args = vec!["check", "--json"];
+    args.extend(paths.iter().map(|path| path.to_str().unwrap()));
+    args.insert(20, missing.to_str().unwrap());
+    let (code, out, err) = run(&args, b"");
+    let files = out.lines().map(|line| {
+        let row: serde_json::Value = serde_json::from_str(line).unwrap();
+        row["file"].as_str().unwrap().to_string()
+    });
+    let expected = paths.iter().map(|path| path.to_str().unwrap().to_string());
+    assert_eq!(files.collect::<Vec<_>>(), expected.collect::<Vec<_>>());
+    assert!(err.contains("missing.dsn"), "{err}");
+    assert_eq!(code, Some(2));
+}
+
+#[test]
 fn an_edit_that_could_damage_the_file_is_refused() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("a.dsn");

@@ -5,10 +5,7 @@ import { deepStrictEqual, strictEqual } from "node:assert/strict"
 import type { Diagnostic, Report } from "../js/index.ts"
 import { basename } from "node:path"
 import { convert } from "./convert.ts"
-import { images, reference, type Reference, validator } from "./reference.ts"
-
-/** The Docker virtual machine has two CPUs. */
-const CONTAINERS = 2
+import { processors, reference, type Reference, RELEASES, validator } from "./reference.ts"
 
 const named = process.argv.slice(2)
 const originals = named.length > 0 ? named : [...new Bun.Glob("tests/cases/**/*.dsn").scanSync()].toSorted()
@@ -57,7 +54,6 @@ function differences({ diagnostics, outcome }: Report, official: Reference): str
 }
 
 const engine = await validator()
-const releases = [...(await images())]
 const queue = [...files.entries()]
 const matched = new Set<string>()
 let failures = 0
@@ -71,9 +67,8 @@ async function worker() {
     const { file: checked, ...printedReport }: Report & { file: string } = JSON.parse(line)
     strictEqual(checked, file)
     const { norm } = printedReport
-    const chosen = releases.find(([release]) => release.startsWith(`20${norm.slice(1, 3)}.`))
-    if (!chosen) throw new Error(`No release for ${norm}`)
-    const [, image] = chosen
+    const release = RELEASES.find(name => name.startsWith(`20${norm.slice(1, 3)}.`))
+    if (release === undefined) throw new Error(`No release for ${norm}`)
     const report = engine.check(input)
     deepStrictEqual(report, printedReport, `WASM and CLI differ on ${file}`)
     const { diagnostics, output } = engine.fix(input)
@@ -83,7 +78,7 @@ async function worker() {
     deepStrictEqual(introduced, [], `A correction breaks ${file}`)
     deepStrictEqual(engine.fix(output).changes, [], `A correction is unstable on ${file}`)
 
-    const official = await reference(image, file)
+    const official = await reference(release, file)
     const found = differences(report, official)
     for (const { code } of report.diagnostics) if (official.messages.has(code)) matched.add(code)
     if (found.length > 0) {
@@ -92,7 +87,7 @@ async function worker() {
     }
   }
 }
-await Promise.all(Array.from({ length: CONTAINERS }, worker))
+await Promise.all(Array.from({ length: await processors() }, worker))
 
 const ran = Bun.spawnSync(["target/release/examples/rules", ...files])
 if (!ran.success) throw new Error(ran.stderr.toString())

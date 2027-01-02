@@ -66,15 +66,15 @@ export interface Description {
 
 export interface Validator {
   /** Follows the norm that the declaration names. An unsupported or repeated one gives "not_checked". */
-  check(declaration: Uint8Array): Report
+  check: (declaration: Uint8Array) => Report
   /** One description for each norm that has this field, from the latest. */
-  describe(field: string): Description[]
+  describe: (field: string) => Description[]
   /**
    * Fix what has a single possible answer: stray spaces, values that are only
    * written differently (34,40 for 34.40) and the final totals. Unlike reports,
    * the changes quote the declaration.
    */
-  fix(declaration: Uint8Array): Fixed
+  fix: (declaration: Uint8Array) => Fixed
 }
 
 /** The entry points of src/wasm.rs. A negative length announces an error. */
