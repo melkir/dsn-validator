@@ -1,138 +1,48 @@
 //! The norm, read from the files that DSN-Val itself uses.
 use crate::{
-    dsl,
+    Output,
+    dsl::{Language, PAIRS, Parsed},
     emf::{self, Element},
     java,
+    model::{
+        Active, Block, Edition, Format, Id, Native, Nature, Norm, Path, Profile, Ref, Rule,
+        RuleText, Severity, Spec, Test, Usage,
+    },
 };
 use anyhow::{Context, Result, ensure};
-use regex::Regex;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     io::Read,
-    rc::Rc,
 };
 
-use dsl::{Expr, Path};
-pub use dsn_norms::{Nature, Severity, Usage};
+/// What a build reads stays in memory until it ends.
+type Text = &'static str;
+type Object = Element<'static>;
+type Tables = HashMap<Text, BTreeSet<String>>;
+/// The numbers of the fields and blocks, by the identifiers of their objects.
+type Ids = HashMap<Text, Id>;
 
-/// A norm that the engine supports.
-#[derive(Clone, Copy, Debug)]
-pub struct Edition {
-    /// The variant of `Edition` in the engine.
-    pub name: &'static str,
-    /// The DSN-Val release that the engine reproduces.
-    pub release: &'static str,
+/// The files of an official archive.
+pub struct Source {
+    edition: Edition,
+    files: HashMap<String, Vec<u8>>,
+    standard: &'static emf::File,
+    types: &'static emf::File,
+    sources: &'static emf::File,
+    rules: &'static emf::File,
+    blocks: Vec<Found>,
 }
 
-/// From the oldest.
-pub const EDITIONS: [Edition; 2] = [
-    Edition { name: "P26V01", release: "2026.1.0.20" },
-    Edition { name: "P27V01", release: "2027.1.0.7" },
-];
-
-pub struct Norm {
-    pub edition: Edition,
-    /// The characters allowed in every value.
-    pub allowed: String,
-    pub tables: Tables,
-    /// The norm before the changes that each kind of declaration makes.
-    pub base: Blocks,
-    pub profiles: Vec<Profile>,
-}
-
-pub type Tables = HashMap<String, BTreeSet<String>>;
-pub type Blocks = BTreeMap<String, Block>;
-
-/// The norm for one kind of declaration.
-pub struct Profile {
-    /// The values that select it, by field.
-    pub keys: Vec<(String, Vec<String>)>,
-    pub blocks: Blocks,
-}
-
-#[derive(Clone)]
-pub struct Block {
-    pub name: String,
-    pub parent: String,
-    pub children: Vec<String>,
-    pub order: usize,
-    pub min: usize,
-    pub max: Option<usize>,
-    pub forbidden: bool,
-    pub fields: BTreeMap<String, Spec>,
-    pub rules: Vec<Active>,
-}
-
-#[derive(Clone)]
-pub struct Spec {
-    pub name: String,
-    pub usage: Usage,
-    pub format: Rc<Format>,
-}
-
-/// What a value may look like.
-pub struct Format {
-    pub nature: Nature,
-    pub pattern: Option<String>,
-    pub min: usize,
-    pub max: usize,
-    pub values: Vec<String>,
-    /// What each of the values means.
-    pub meanings: Vec<String>,
-    pub tables: Vec<String>,
-}
-
-pub struct Rule {
-    pub code: String,
-    pub severity: Severity,
-    pub message: String,
-    pub subject: Path,
-    /// Where to report the absence of the subject.
-    pub fallback: Path,
-    /// The fields that it names, if the norm says so.
-    pub fields: BTreeSet<String>,
-    pub test: Test,
-}
-
-pub enum Test {
-    Dsl {
-        expr: Expr,
-        /// Fields whose unusable values silence the rule.
-        operands: Vec<Operand>,
-    },
-    /// The subject never repeats inside the block that runs the rule.
-    Unique,
-    /// A function of the engine.
-    Java(&'static str),
-}
-
-/// A field that a rule names.
-pub enum Operand {
-    Single(Path),
-    /// Repeats, so only the occurrence next to the subject counts.
-    BesideSubject(String),
-}
-
-/// A rule of one profile.
-#[derive(Clone)]
-pub struct Active {
-    pub rule: Rc<Rule>,
-    /// The subject is forbidden, which already covers its presence.
-    pub if_absent: bool,
-}
-
-/// The block part of an identifier, such as S21.G00.30.
-pub fn block_of(id: &str) -> &str {
-    id.get(..10).unwrap_or(id)
-}
-
-/// Rewrite a Java pattern that must match a whole text.
-pub fn full_pattern(source: &str) -> Result<String> {
-    // Java's default digit and whitespace classes are ASCII-only.
-    let source = source.replace(r"\d", "[0-9]").replace(r"\s", r"[\x09-\x0d ]").replace(r"\/", "/");
-    let source = format!(r"\A(?:{source})\z");
-    Regex::new(&source)?;
-    Ok(source)
+/// A block of the norm.
+struct Found {
+    id: Text,
+    object: Object,
+    /// Nothing at the top of the file.
+    parent: Option<Text>,
+    /// Its place among the blocks of its parent.
+    order: usize,
+    /// With their complete names.
+    fields: Vec<(Text, Object)>,
 }
 
 /// Unpack the wanted files of an archive, and check their sizes and checksums.
@@ -155,59 +65,53 @@ fn unpack(data: &[u8], wanted: impl Fn(&str) -> bool) -> Result<HashMap<String, 
     Ok(files)
 }
 
+/// The blocks below a message or a block, at any depth.
+fn blocks(parent: Object, above: Option<Text>) -> Result<Vec<Found>> {
+    let children = ["headerBlock", "children", "declarationBlock", "footerBlock"];
+    let mut found = Vec::new();
+    for (order, object) in children.into_iter().flat_map(|name| parent.list(name)).enumerate() {
+        let id = object.text("id")?;
+        let fields = object.list("fields");
+        let fields =
+            fields.map(|field| Ok((&*format!("{id}.{}", field.text("id")?).leak(), field)));
+        let fields = fields.collect::<Result<_>>()?;
+        found.push(Found { id, object, parent: above, order, fields });
+        found.extend(blocks(object, Some(id))?);
+    }
+    Ok(found)
+}
+
 /// The items of a macro such as {'01', '02'}.
-fn set(expression: &str) -> Option<Vec<String>> {
+fn set(expression: &str) -> Option<Vec<&str>> {
     let body = expression.trim().strip_prefix('{')?.strip_suffix('}')?;
-    let items = body.split(',');
-    Some(items.map(|item| item.trim().trim_matches('\'').to_string()).collect())
+    Some(body.split(',').map(|item| item.trim().trim_matches('\'')).collect())
 }
 
-/// The values of a macro such as `'csv://NAME#1'`, which names a file and a column.
-fn table(
-    expression: &str,
-    files: &HashMap<String, Vec<u8>>,
-    titles: &HashMap<&str, usize>,
-) -> Option<[BTreeSet<String>; 2]> {
-    let address = expression.strip_prefix("'csv://")?.strip_suffix('\'')?;
-    let (file, column) = address.split_once('#')?;
-    let file = format!("{}.csv", file.trim_end_matches(".csv"));
-    let column = column.parse::<usize>().ok()?.checked_sub(1)?;
-    let text = str::from_utf8(files.get(&file)?).ok()?;
-    let (mut values, mut pairs) = (BTreeSet::new(), BTreeSet::new());
-    for line in text.trim_start_matches('\u{feff}').lines().skip(*titles.get(&*file)?) {
-        let mut cells = line.split(';').skip(column);
-        let Some(value) = cells.next().filter(|value| !value.is_empty()) else {
-            continue;
-        };
-        values.insert(value.to_string());
-        if let Some(third) = line.split(';').nth(2).filter(|third| !third.is_empty()) {
-            pairs.insert(format!("{value}{third}"));
-        }
-    }
-    Some([values, pairs])
+fn usage(object: Object) -> Option<Usage> {
+    Some(match object.get("usage")? {
+        "Mandatory" => Usage::Mandatory,
+        "Conditional" => Usage::Conditional,
+        "Forbidden" => Usage::Forbidden,
+        _ => Usage::Optional,
+    })
 }
 
-fn usage(element: Element<'_>) -> Option<Usage> {
-    match element.get("usage")? {
-        "Mandatory" => Some(Usage::Mandatory),
-        "Conditional" => Some(Usage::Conditional),
-        "Forbidden" => Some(Usage::Forbidden),
-        _ => Some(Usage::Optional),
-    }
-}
-
-/// The formats by the position of their data type.
-fn formats<'a>(types: Element<'a>, sources: Element<'a>) -> Result<HashMap<&'a str, Rc<Format>>> {
-    let files: HashMap<_, _> = sources.list("datasources").map(|s| (s.id(), s)).collect();
-    let mut formats = HashMap::new();
-    for kind in types.list("datatypes") {
+/// The formats by the identifier of their data type.
+fn formats(
+    output: &mut Output,
+    types: Object,
+    sources: Object,
+) -> Result<HashMap<Text, Ref<Format>>> {
+    // The data types only hold the identifiers of these.
+    let files =
+        sources.list("datasources").map(|source| Ok((source.id(), source.text("filename")?)));
+    let files = files.collect::<Result<HashMap<_, _>>>()?;
+    let format = |kind: Object| {
         let source = kind.get("regexp").filter(|source| !source.is_empty());
+        let values = || kind.list("values");
         let tables = kind.list("externalDataTables").map(|table| {
-            let file = files.get(table.one("dataSource")?.id());
-            Ok(file.context("unknown data source")?.text("filename")?.into())
+            files.get(table.one("dataSource")?.id()).copied().context("unknown data source")
         });
-        let values = kind.list("values").map(|value| Ok(value.text("id")?.into()));
-        let meanings = kind.list("values").map(|value| value.get("name").unwrap_or_default());
         let format = Format {
             nature: match kind.get("nature") {
                 Some("Numeric") => Nature::Numeric,
@@ -216,66 +120,20 @@ fn formats<'a>(types: Element<'a>, sources: Element<'a>) -> Result<HashMap<&'a s
                 Some("ExternalReferential") => Nature::ExternalReferential,
                 _ => Nature::Text,
             },
-            pattern: source.map(full_pattern).transpose()?,
+            pattern: source.map(|source| output.pattern(source)).transpose()?,
             min: kind.number("minLength").try_into()?,
             max: kind.number("maxLength").try_into()?,
-            values: values.collect::<Result<_>>()?,
-            meanings: meanings.map(|text| text.trim().into()).collect(),
+            values: values().map(|value| value.text("id")).collect::<Result<_>>()?,
+            meanings: values().map(|v| v.get("name").unwrap_or_default().trim()).collect(),
             tables: tables.collect::<Result<_>>()?,
         };
-        formats.insert(kind.id(), Rc::new(format));
-    }
-    Ok(formats)
-}
-
-/// Read the blocks below a message or a block, and the code of each EMF object.
-/// Returns the blocks right below.
-fn blocks<'a>(
-    parent: Element<'a>,
-    formats: &HashMap<&str, Rc<Format>>,
-    blocks: &mut Blocks,
-    ids: &mut HashMap<&'a str, String>,
-) -> Result<Vec<String>> {
-    let mut found = Vec::new();
-    let children = ["headerBlock", "children", "declarationBlock", "footerBlock"];
-    let children = children.into_iter().flat_map(|name| parent.list(name));
-    for (order, block) in children.enumerate() {
-        let id = block.text("id")?;
-        ids.insert(block.id(), id.into());
-        let mut fields = BTreeMap::new();
-        for field in block.list("fields") {
-            let key = format!("{id}.{}", field.text("id")?);
-            let format = formats.get(field.one("dataType")?.id());
-            let spec = Spec {
-                name: field.text("name")?.trim().into(),
-                usage: usage(field).unwrap_or(Usage::Optional),
-                format: format.context("unknown data type")?.clone(),
-            };
-            ids.insert(field.id(), key.clone());
-            fields.insert(key, spec);
-        }
-        let children = self::blocks(block, formats, blocks, ids)?;
-        found.push(id.into());
-        let block = Block {
-            name: block.text("name")?.trim().into(),
-            parent: parent.text("id")?.into(),
-            children,
-            order,
-            min: block.number("lowerBound").try_into()?,
-            max: block.number("upperBound").try_into().ok(),
-            forbidden: false,
-            fields,
-            rules: Vec::new(),
-        };
-        blocks.insert(id.into(), block);
-    }
-    // In the order of the reports.
-    found.sort();
-    Ok(found)
+        Ok((kind.id(), output.formats.add(format)))
+    };
+    types.list("datatypes").map(format).collect()
 }
 
 /// The spelling of the BAN report, used for diagnostics and inhibitions.
-fn report_code(code: &str) -> &str {
+fn report_code(code: Text) -> Text {
     match code {
         "S21.G00.30.025/CCH -11" => "S21.G00.30.025/CCH-11",
         "S21.G00.30.029/CCH -11" => "S21.G00.30.029/CCH-11",
@@ -286,101 +144,267 @@ fn report_code(code: &str) -> &str {
 }
 
 /// The French text of a rule. DSN-Val stores a placeholder for some of them.
-fn message(code: &str, rule: Element<'_>) -> Result<String> {
-    let lines: Vec<_> = rule.text("message")?.lines().map(str::trim).collect();
+fn message(code: &str, text: &str) -> Text {
+    let lines: Vec<_> = text.lines().map(str::trim).collect();
     let text = lines.join("\n");
-    Ok(match (java::message(code), text.trim()) {
-        (Some(message), _) => message.into(),
+    match (java::message(code), text.trim()) {
+        (Some(message), _) => message,
         (None, text) if text.to_lowercase() == "valeurs autorisées" => {
-            "La valeur n'est pas autorisée pour cette rubrique.".into()
+            "La valeur n'est pas autorisée pour cette rubrique."
         }
-        (None, text) => text.into(),
-    })
-}
-
-/// Whether DSN-Val runs a rule for at least one kind of declaration.
-fn runs(code: &str, element: Element<'_>, edition: Edition) -> bool {
-    // Only a function that nothing calls would schedule this one in 2026.
-    let orphan = code == "S21.G00.11.024/CCH-11" && edition.name == "P26V01";
-    element.get("criticity") != Some("Inactive") && !orphan
-}
-
-/// Read one rule, unless DSN-Val never runs it.
-fn rule(
-    edition: Edition,
-    element: Element<'_>,
-    language: &dsl::Language<'_>,
-    ids: &HashMap<&str, String>,
-) -> Result<Option<(String, Rule)>> {
-    let code = report_code(element.text("name")?);
-    if !runs(code, element, edition) {
-        return Ok(None);
+        (None, text) => String::from(text).leak(),
     }
-    let subject = ids.get(element.one("subject")?.id());
-    let subject = subject.context("unknown subject")?;
-    let context = element.list("context").next();
-    let context = context.and_then(|block| ids.get(block.id()));
-    let owner = context.map_or(block_of(subject), String::as_str);
-    let own = Path { from: None, up: 0, id: owner.into() };
-    let (test, fields) = if let Some(test) = java::test(code) {
-        (test, BTreeSet::new())
-    } else if let Some(text) = java::expression(code) {
+}
+
+/// What a rule does, and the fields that it names.
+fn test(
+    output: &mut Output,
+    language: &Language<'_>,
+    owner: Id,
+    subject: Id,
+    rule: Object,
+) -> Result<(Test, Vec<Text>)> {
+    let (code, written) = (report_code(rule.text("name")?), rule.get("dslExpression"));
+    let special = java::expression(code);
+    // DSN-Val requires the field at exactly 184 days, even though the
+    // extracted expression uses a strict comparison.
+    let text = match (&special, written) {
+        _ if let Some(test) = java::test(code) => return Ok((test, Vec::new())),
+        (Some(special), _) => special.clone(),
+        (None, Some("isInPeriodAttachement(S21.G00.78.005)")) => {
+            return Ok((Test::Native(Native::AttachmentPeriod), Vec::new()));
+        }
+        (None, text) if code == "S21.G00.40.082/CCH-12" => {
+            text.context("no expression")?.replace("184) <", "184) <=")
+        }
+        (None, text) => text.context("unknown Java rule")?.into(),
+    };
+    let subject = output.name(subject).text;
+    let Parsed { code, mut operands, fields } = language.parse(output, owner, subject, &text)?;
+    if special.is_some() {
         // Run character checks even on values that failed a format check.
-        let dsl::Parsed { expr, fields, .. } = language.parse(owner, subject, &text)?;
-        (Test::Dsl { expr, operands: Vec::new() }, fields)
-    } else if element.get("dslExpression") == Some("isInPeriodAttachement(S21.G00.78.005)") {
-        (Test::Java("attachment_period"), BTreeSet::new())
-    } else {
-        let text = element.text("dslExpression").context("unknown Java rule")?;
-        // DSN-Val requires the field at exactly 184 days, even though the
-        // extracted expression uses a strict comparison.
-        let text = match code {
-            "S21.G00.40.082/CCH-12" => &text.replace("184) <", "184) <="),
-            _ => text,
+        operands.clear();
+    }
+    let fields = fields.into_iter().map(|field| Ok(output.name(output.id(field)?).text));
+    let fields = fields.collect::<Result<_>>()?;
+    Ok((Test::Compiled { function: output.functions.add(code).0.into(), operands }, fields))
+}
+
+impl Source {
+    /// Read an official archive, where the norm is a jar.
+    pub fn read(edition: Edition, archive: &[u8]) -> Result<Self> {
+        let jars = unpack(archive, |path| {
+            path.starts_with("plugins/n4ds.dsn.p03v01.all_") && path.ends_with(".jar")
+        })?;
+        let jar = jars.values().next().context("this archive is not a DSN-Val release")?;
+        // No rule reads the largest table.
+        let files = unpack(jar, |path| {
+            path.ends_with(".saturne") || path.ends_with(".csv") && !path.contains("-EFE-")
+        })?;
+        let open = |suffix: &str| {
+            let name = format!("N4DS_bundle{suffix}.saturne");
+            let file = files.get(&name).with_context(|| format!("no {name}"))?;
+            Ok::<&'static _, anyhow::Error>(Box::leak(Box::new(emf::read(file).context(name)?)))
         };
-        let dsl::Parsed { expr, operands, fields } = language.parse(owner, subject, text)?;
-        (Test::Dsl { expr, operands }, fields)
-    };
-    let rule = Rule {
-        code: code.into(),
-        severity: match element.get("criticity") {
-            Some("NotBlocking") => Severity::Warning,
-            _ => Severity::Error,
-        },
-        message: message(code, element)?,
-        subject: language.climb(&own, subject)?,
-        fallback: language.fallback(&own, subject)?,
-        fields,
-        test,
-    };
-    Ok(Some((owner.into(), rule)))
+        let (standard, types) = (open("")?, open("DataTypes")?);
+        let (sources, rules) = (open("DataSources")?, open("Rules")?);
+        let root = standard.root()?;
+        let release = root.text("description")?;
+        ensure!(edition.release() == release, "the archive holds DSN-Val {release}");
+        let blocks = blocks(root.one("message")?, None)?;
+        Ok(Self { edition, files, standard, types, sources, rules, blocks })
+    }
+
+    /// The names of its blocks and fields.
+    pub fn names(&self) -> impl Iterator<Item = Text> {
+        self.blocks
+            .iter()
+            .flat_map(|block| block.fields.iter().map(|(name, _)| *name).chain([block.id]))
+    }
+
+    /// The blocks without their rules.
+    fn structure(&self, output: &mut Output) -> Result<BTreeMap<Id, Block>> {
+        let formats = formats(output, self.types.root()?, self.sources.root()?)?;
+        let block = |found: &Found| {
+            let children = self.blocks.iter().filter(|block| block.parent == Some(found.id));
+            let mut children = children.map(|b| output.id(b.id)).collect::<Result<Vec<_>>>()?;
+            // In the order of the reports.
+            children.sort();
+            let mut fields = Vec::new();
+            for (name, field) in &found.fields {
+                let format = formats.get(field.one("dataType")?.id());
+                fields.push(Spec {
+                    id: output.id(name)?,
+                    name: field.text("name")?.trim(),
+                    usage: usage(*field).unwrap_or(Usage::Optional),
+                    format: *format.context("unknown data type")?,
+                });
+            }
+            fields.sort_by_key(|spec| spec.id);
+            let block = Block {
+                id: output.id(found.id)?,
+                name: found.object.text("name")?.trim(),
+                parent: found.parent.map(|parent| output.id(parent)).transpose()?,
+                children,
+                order: found.order,
+                min: found.object.number("lowerBound").try_into()?,
+                max: found.object.number("upperBound").try_into().ok(),
+                forbidden: false,
+                fields,
+                rules: Vec::new(),
+            };
+            Ok((block.id, block))
+        };
+        self.blocks.iter().map(block).collect()
+    }
+
+    /// Every object of the files in the features of this name.
+    fn all(&self, feature: &str) -> impl Iterator<Item = Object> {
+        let files = [self.standard, self.types, self.sources, self.rules];
+        files.into_iter().flat_map(emf::File::elements).flat_map(move |object| object.list(feature))
+    }
+
+    /// The values of a macro such as `'csv://NAME#1'`, which names a file and a column, and
+    /// each with the third column.
+    fn table(&self, expression: &str) -> Option<[BTreeSet<String>; 2]> {
+        let address = expression.strip_prefix("'csv://")?.strip_suffix('\'')?;
+        let (file, column) = address.split_once('#')?;
+        let file = format!("{}.csv", file.trim_end_matches(".csv"));
+        let column = column.parse::<usize>().ok()?.checked_sub(1)?;
+        let text = str::from_utf8(self.files.get(&file)?).ok()?;
+        let mut sources = self.sources.root().ok()?.list("datasources");
+        let source = sources.find(|source| source.get("filename") == Some(&file))?;
+        let titles = source.number("titleLineNumber").try_into().unwrap_or(0);
+        let lines = text.trim_start_matches('\u{feff}').lines().skip(titles);
+        let (mut values, mut pairs) = (BTreeSet::new(), BTreeSet::new());
+        for line in lines {
+            let cell = |at| line.split(';').nth(at).filter(|cell| !cell.is_empty());
+            let Some(value) = cell(column) else { continue };
+            values.insert(value.into());
+            pairs.extend(cell(2).map(|third| format!("{value}{third}")));
+        }
+        Some([values, pairs])
+    }
+
+    /// Whether DSN-Val runs a rule for at least one kind of declaration.
+    fn runs(&self, rule: &Object) -> bool {
+        // Only a function that nothing calls would schedule this one in 2026.
+        let orphan = rule.get("name") == Some("S21.G00.11.024/CCH-11");
+        rule.get("criticity") != Some("Inactive") && !(orphan && self.edition == Edition::P26V01)
+    }
+
+    /// Add the rules to the blocks that run them.
+    fn rules(
+        &self,
+        output: &mut Output,
+        ids: &Ids,
+        base: &mut BTreeMap<Id, Block>,
+    ) -> Result<Tables> {
+        let (mut aliases, mut sets, mut tables) = (HashMap::new(), HashMap::new(), Tables::new());
+        for alias in self.all("aliases") {
+            let target = ids.get(alias.one("reference")?.id()).context("unknown alias target")?;
+            aliases.insert(alias.text("name")?, output.name(*target).text);
+        }
+        for definition in self.all("macros") {
+            let name = definition.text("name")?;
+            let text = definition.get("expression").unwrap_or_default();
+            if let Some([values, pairs]) = self.table(text) {
+                tables.insert(name, values);
+                if name == "REF_IVO_COL1" {
+                    // Independent membership would lose the row of each value.
+                    tables.insert(PAIRS, pairs);
+                }
+            } else if let Some(items) = set(text) {
+                sets.insert(name, items);
+            }
+        }
+        let blocks = base.clone();
+        let language = Language { blocks: &blocks, aliases, sets, tables: &tables };
+        for rule in self.rules.root()?.list("rules").filter(|rule| self.runs(rule)) {
+            let code = report_code(rule.text("name")?);
+            let subject = *ids.get(rule.one("subject")?.id()).context("unknown subject")?;
+            let context = rule.list("context").next().and_then(|block| ids.get(block.id()));
+            let owner = context.copied().unwrap_or(output.block_of(subject));
+            let (test, fields) = test(output, &language, owner, subject, rule).context(code)?;
+            let severity = match rule.get("criticity") {
+                Some("NotBlocking") => Severity::Warning,
+                _ => Severity::Error,
+            };
+            let message = message(code, rule.text("message")?);
+            let rule = output.rules.add(Rule {
+                text: RuleText { code, severity, message, fields },
+                subject: language.path(output, owner, subject)?,
+                fallback: language.fallback(owner, output.block_of(subject))?,
+                test,
+            });
+            let block = base.get_mut(&owner).context("unknown context")?;
+            block.rules.push(Active { rule, if_absent: false });
+        }
+        Ok(tables)
+    }
+
+    /// The norm without its tables, and the values of each of them by name.
+    pub fn norm(&self, output: &mut Output) -> Result<(Norm, Tables)> {
+        let root = self.standard.root()?;
+        let mut base = self.structure(output)?;
+        let objects = self.blocks.iter().flat_map(|block| {
+            let fields = block.fields.iter().map(|(name, field)| (*name, *field));
+            fields.chain([(block.id, block.object)])
+        });
+        let ids = objects.map(|(name, object)| Ok((object.id(), output.id(name)?)));
+        let ids = ids.collect::<Result<Ids>>()?;
+        let tables = self.rules(output, &ids, &mut base)?;
+        let codes = self
+            .rules
+            .root()?
+            .list("rules")
+            .map(|rule| Ok((rule.id(), report_code(rule.text("name")?))));
+        let values = self.types.root()?.list("datatypes").flat_map(|kind| kind.list("values"));
+        let values = values.map(|value| Ok((value.id(), value.text("id")?)));
+        let texts = codes.chain(values).collect::<Result<HashMap<_, _>>>()?;
+        let profiles = root.list("declarations");
+        let profiles =
+            profiles.map(|declaration| profile(output, declaration, &base, &ids, &texts));
+        let profiles = profiles.collect::<Result<_>>()?;
+        let known = (0..).map(Id).zip(&output.names).map(|(id, name)| {
+            base.get(&name.block).is_some_and(|block| block.fields.iter().any(|f| f.id == id))
+        });
+        let norm = Norm {
+            edition: self.edition,
+            known: known.collect(),
+            allowed: output.pattern(root.text("allowedCharactersRegex")?)?,
+            tables: Vec::new(),
+            base: output.blocks(&base),
+            profiles,
+        };
+        Ok((norm, tables))
+    }
 }
 
 /// Apply the changes that one kind of declaration makes to the norm.
 fn profile(
-    declaration: Element<'_>,
-    base: &Blocks,
-    ids: &HashMap<&str, String>,
-    names: &HashMap<&str, &str>,
+    output: &mut Output,
+    declaration: Object,
+    base: &BTreeMap<Id, Block>,
+    ids: &Ids,
+    texts: &HashMap<Text, Text>,
 ) -> Result<Profile> {
-    let name = |element: Element<'_>| names.get(element.id()).context("unknown value").copied();
-    let mut keys = Vec::new();
-    for key in declaration.list("keyValues") {
+    let text = |object: Object| texts.get(object.id()).context("unknown value").copied();
+    let keys = declaration.list("keyValues").map(|key| {
         let field = ids.get(key.one("key")?.id()).context("unknown key")?;
-        let values = key.list("value").map(|value| Ok(name(value)?.into()));
-        keys.push((field.clone(), values.collect::<Result<_>>()?));
-    }
+        Ok((*field, key.list("value").map(text).collect::<Result<_>>()?))
+    });
+    let keys = keys.collect::<Result<_>>()?;
     let mut blocks = base.clone();
     let mut inhibited = HashSet::new();
     for change in declaration.list("refinements") {
         for rule in change.list("inhibitedRules") {
-            inhibited.insert(name(rule)?);
+            inhibited.insert(text(rule)?);
         }
         let target = change.list("field").chain(change.list("block")).next();
-        let target = target.and_then(|target| ids.get(target.id()));
-        let target = target.context("unknown target")?;
-        let block = blocks.get_mut(block_of(target)).context("unknown block")?;
-        if let Some(field) = block.fields.get_mut(target) {
+        let target = target.and_then(|target| ids.get(target.id())).context("unknown target")?;
+        let block = blocks.get_mut(&output.block_of(*target)).context("unknown block")?;
+        if let Some(field) = block.fields.iter_mut().find(|field| field.id == *target) {
             field.usage = usage(change).unwrap_or(field.usage);
             continue;
         }
@@ -395,110 +419,19 @@ fn profile(
     let usages: HashMap<_, _> = blocks
         .values()
         .flat_map(|block| {
-            block.fields.iter().map(|(id, spec)| (id.clone(), (block.forbidden, spec.usage)))
+            block.fields.iter().map(|spec| (spec.id.0, (block.forbidden, spec.usage)))
         })
         .collect();
     for block in blocks.values_mut() {
         block.rules.retain_mut(|active| {
-            let rule = &active.rule;
-            let found = usages.get(&rule.subject.id).copied();
-            let (forbidden, usage) = found.unwrap_or((false, Usage::Optional));
-            active.if_absent = usage == Usage::Forbidden && matches!(rule.test, Test::Dsl { .. });
+            let Rule { text, subject: Path { id, .. }, test, .. } = output.rules.get(active.rule);
+            let (forbidden, usage) = usages.get(&id.0).copied().unwrap_or((false, Usage::Optional));
+            active.if_absent = usage == Usage::Forbidden && matches!(test, Test::Compiled { .. });
             // A forbidden block replaces every check on its fields, except
             // that its identifiers still collide.
-            let covered = forbidden && !matches!(rule.test, Test::Unique);
-            !covered && !inhibited.contains(rule.code.as_str())
+            let covered = forbidden && !matches!(test, Test::Unique);
+            !covered && !inhibited.contains(text.code)
         });
     }
-    Ok(Profile { keys, blocks })
-}
-
-/// The files of the norm, which is a jar inside the official archive.
-fn files(archive: &[u8]) -> Result<HashMap<String, Vec<u8>>> {
-    let jars = unpack(archive, |path| {
-        path.starts_with("plugins/n4ds.dsn.p03v01.all_") && path.ends_with(".jar")
-    })?;
-    let jar = jars.values().next().context("this archive is not a DSN-Val release")?;
-    // No rule reads the largest table.
-    unpack(jar, |path| {
-        path.ends_with(".saturne") || path.ends_with(".csv") && !path.contains("-EFE-")
-    })
-}
-
-impl Norm {
-    /// Read the official archive of an edition.
-    pub fn load(edition: Edition, archive: &[u8]) -> Result<Self> {
-        let files = files(archive)?;
-        let open = |suffix: &str| {
-            let name = format!("N4DS_bundle{suffix}.saturne");
-            let file = files.get(&name).with_context(|| format!("no {name}"))?;
-            emf::read(file).context(name)
-        };
-        let (standard, types) = (open("")?, open("DataTypes")?);
-        let (sources, rules) = (open("DataSources")?, open("Rules")?);
-        let root = standard.root()?;
-        let release = root.text("description")?;
-        ensure!(edition.release == release, "the archive holds DSN-Val {release}");
-
-        let formats = formats(types.root()?, sources.root()?)?;
-        let (mut base, mut ids) = (Blocks::new(), HashMap::new());
-        blocks(root.one("message")?, &formats, &mut base, &mut ids)?;
-
-        let mut titles = HashMap::new();
-        for source in sources.root()?.list("datasources") {
-            let lines = source.number("titleLineNumber").try_into().unwrap_or(0);
-            titles.insert(source.text("filename")?, lines);
-        }
-        let (mut aliases, mut sets) = (HashMap::new(), HashMap::new());
-        let mut tables = Tables::new();
-        let elements = [&standard, &types, &sources, &rules];
-        let elements = || elements.into_iter().flat_map(emf::File::elements);
-        for alias in elements().flat_map(|element| element.list("aliases")) {
-            let target = ids.get(alias.one("reference")?.id());
-            let target = target.context("unknown alias target")?;
-            aliases.insert(alias.text("name")?, target.as_str());
-        }
-        for definition in elements().flat_map(|element| element.list("macros")) {
-            let name = definition.text("name")?;
-            let text = definition.get("expression").unwrap_or_default();
-            if let Some([values, pairs]) = table(text, &files, &titles) {
-                tables.insert(name.into(), values);
-                if name == "REF_IVO_COL1" {
-                    // Independent membership would lose the row of each value.
-                    tables.insert(dsl::PAIRS.into(), pairs);
-                }
-            } else if let Some(items) = set(text) {
-                sets.insert(name, items);
-            }
-        }
-
-        let language =
-            dsl::Language { blocks: &base, aliases: &aliases, sets: &sets, tables: &tables };
-        let mut found = Vec::new();
-        let mut names = HashMap::new();
-        for element in rules.root()?.list("rules") {
-            let code = element.text("name")?;
-            names.insert(element.id(), report_code(code));
-            let rule = rule(edition, element, &language, &ids).with_context(|| code.to_string())?;
-            found.extend(rule);
-        }
-        for (owner, rule) in found {
-            let block = base.get_mut(&owner).context("unknown context")?;
-            let rule = Rc::new(rule);
-            let if_absent = false;
-            block.rules.push(Active { rule, if_absent });
-        }
-        for value in types.root()?.list("datatypes").flat_map(|t| t.list("values")) {
-            names.insert(value.id(), value.text("id")?);
-        }
-        let profiles = root.list("declarations");
-        let profiles = profiles.map(|declaration| profile(declaration, &base, &ids, &names));
-        Ok(Self {
-            edition,
-            allowed: full_pattern(root.text("allowedCharactersRegex")?)?,
-            tables,
-            profiles: profiles.collect::<Result<_>>()?,
-            base,
-        })
-    }
+    Ok(Profile { keys, blocks: output.blocks(&blocks) })
 }

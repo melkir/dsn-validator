@@ -1,7 +1,7 @@
 //! The blocks of a file, to browse it.
 use crate::{
-    input,
-    norm::{Norm, block_of},
+    input::File,
+    norm::{Edition, Norm},
     tree::{At, Tree},
 };
 use std::ops::RangeInclusive;
@@ -27,7 +27,7 @@ pub struct Line {
 impl Line {
     /// Read one line in Latin-1, if it is well formed.
     pub fn read(record: &[u8]) -> Option<Self> {
-        let file = input::parse(record).ok()?;
+        let file = File::parse(Norm::get(Edition::P27V01), record).ok()?;
         let field = file.fields.first()?;
         Some(Self { field: file.texts.id(field).into(), value: file.texts.value(field).into() })
     }
@@ -37,16 +37,15 @@ impl Norm {
     /// Every block, in file order, even those that a check ignores. A malformed line is with
     /// the block above it, or with the first one.
     pub fn outline(&self, input: &[u8]) -> Vec<Section> {
-        let (mut file, count) = input::readable(input);
-        self.open(&mut file);
-        let tree = Tree::new(self.base, file);
+        let (file, count) = File::readable(self, input);
+        let tree = Tree::new(self, file);
         let starts: Vec<_> = tree.blocks().collect();
         let nexts = starts.iter().skip(1).map(|next| tree.line(*next) - 1).chain([count]);
         let section = |(at, (start, last)): (usize, (&At, usize))| {
-            let block = self.base.get(block_of(tree.id(*start)));
+            let block = tree.kind(*start).and_then(|id| self.base.get(id));
             let first = if at == 0 { 1 } else { tree.line(*start) };
             Section {
-                block: block.map_or("", |block| block.id),
+                block: block.map_or("", |block| block.id.name()),
                 name: block.map_or("", |block| block.name),
                 lines: first..=last,
                 parent: tree.parent(*start).and_then(|above| starts.binary_search(&above).ok()),
@@ -58,8 +57,7 @@ impl Norm {
 
 #[cfg(test)]
 mod tests {
-    use super::Line;
-    use crate::{Edition, Norm};
+    use super::{Edition, Line, Norm};
 
     #[test]
     fn sections_cover_every_line_once() {

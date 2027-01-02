@@ -873,23 +873,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "dsn-norms"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "postcard",
- "serde",
-]
-
-[[package]]
 name = "dsn-rules"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "dsn-norms",
  "flate2",
+ "postcard",
  "rawzip",
  "regex",
+ "serde",
 ]
 
 [[package]]
@@ -899,11 +891,11 @@ dependencies = [
  "anyhow",
  "bigdecimal",
  "clap",
- "dsn-norms",
  "dsn-rules",
  "jiff",
  "lsp-server",
  "lsp-types",
+ "postcard",
  "regex",
  "serde",
  "serde_json",

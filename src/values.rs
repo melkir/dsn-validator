@@ -1,52 +1,64 @@
 //! Tests that DSN-Val writes in Java, on a single value.
 use crate::date;
 
-/// A check on one value, with a separate verdict for an absent field.
+/// A check on one value, by the name that the norm gives it, such as isAddress.
 #[derive(Clone, Copy)]
-pub struct Predicate {
-    pub if_absent: bool,
-    /// Receives the current year too.
-    pub test: Test,
+pub enum Predicate {
+    IsAddress,
+    IsPostalCode,
+    IsContact,
+    IsSurname,
+    IsGivenName,
+    IsEmail,
+    IsEmployLabel,
+    IsSiren,
+    IsSiret,
+    IsIban,
+    IsBban,
+    IsDate,
+    IsDateMMYYYY,
+    NotEmptyDate,
+    IsDsnBirthdayDate,
+    IsDsnBirthday,
+    IsCodeOrganismeNonFedere,
 }
 
-/// Test a value against the current year. Return `None` to skip the rule.
-type Test = fn(&str, i32) -> Option<bool>;
-
-// The rules call these by the name that the norm gives them, such as isAddress.
-pub const IS_ADDRESS: Predicate = Predicate { if_absent: true, test: |s, _| Some(words(s, false)) };
-pub const IS_POSTAL_CODE: Predicate = Predicate { if_absent: true, test: |s, _| Some(postal(s)) };
-pub const IS_CONTACT: Predicate = Predicate { if_absent: true, test: |s, _| Some(words(s, true)) };
-pub const IS_SURNAME: Predicate =
-    Predicate { if_absent: true, test: |s, _| Some(words(s, true) && s.matches("--").count() < 2) };
-pub const IS_GIVEN_NAME: Predicate =
-    Predicate { if_absent: true, test: |s, _| Some(words(s, true) && !s.contains("--")) };
-pub const IS_EMAIL: Predicate = Predicate { if_absent: true, test: |s, _| Some(email(s)) };
-pub const IS_EMPLOY_LABEL: Predicate =
-    Predicate { if_absent: true, test: |s, _| Some(job_title(s)) };
-pub const IS_SIREN: Predicate = Predicate { if_absent: true, test: |s, _| Some(identifier(s, 9)) };
-pub const IS_SIRET: Predicate =
-    Predicate { if_absent: true, test: |s, _| Some(postal_siret(s) || identifier(s, 14)) };
-pub const IS_IBAN: Predicate = Predicate { if_absent: true, test: |s, _| iban(s) };
-pub const IS_BBAN: Predicate = Predicate { if_absent: true, test: |s, _| bban(s) };
-pub const IS_DATE: Predicate =
-    Predicate { if_absent: true, test: |s, _| Some(date::lenient(s, true)) };
-pub const IS_DATE_MMYYYY: Predicate =
-    Predicate { if_absent: true, test: |s, _| Some(s.len() == 6 && date::lenient(s, false)) };
-pub const NOT_EMPTY_DATE: Predicate =
-    Predicate { if_absent: false, test: |s, _| Some(date::parse(s).is_some()) };
-pub const IS_DSN_BIRTHDAY_DATE: Predicate = Predicate {
-    if_absent: false,
-    test: |s, year| Some(date::parse(s).is_some() && recent(s.get(4..), year)),
-};
-pub const IS_DSN_BIRTHDAY: Predicate =
-    Predicate { if_absent: false, test: |s, year| Some(recent(s.get(4..), year)) };
-pub const IS_CODE_ORGANISME_NON_FEDERE: Predicate = Predicate {
-    if_absent: false,
-    test: |s, _| {
-        let digits = s.bytes().all(|b| b.is_ascii_digit());
-        Some(s.len() == 9 && s.bytes().all(|b| b.is_ascii_alphanumeric()) && !digits)
-    },
-};
+impl Predicate {
+    /// The verdict in this year, or `None` to skip the rule.
+    pub fn test(self, value: Option<&str>, year: i32) -> Option<bool> {
+        let Some(s) = value else {
+            return Some(!matches!(
+                self,
+                Self::NotEmptyDate
+                    | Self::IsDsnBirthdayDate
+                    | Self::IsDsnBirthday
+                    | Self::IsCodeOrganismeNonFedere
+            ));
+        };
+        Some(match self {
+            Self::IsAddress => words(s, false),
+            Self::IsPostalCode => postal(s),
+            Self::IsContact => words(s, true),
+            Self::IsSurname => words(s, true) && s.matches("--").count() < 2,
+            Self::IsGivenName => words(s, true) && !s.contains("--"),
+            Self::IsEmail => email(s),
+            Self::IsEmployLabel => job_title(s),
+            Self::IsSiren => identifier(s, 9),
+            Self::IsSiret => postal_siret(s) || identifier(s, 14),
+            Self::IsIban => return iban(s),
+            Self::IsBban => return bban(s),
+            Self::IsDate => date::lenient(s, true),
+            Self::IsDateMMYYYY => s.len() == 6 && date::lenient(s, false),
+            Self::NotEmptyDate => date::parse(s).is_some(),
+            Self::IsDsnBirthdayDate => date::parse(s).is_some() && recent(s.get(4..), year),
+            Self::IsDsnBirthday => recent(s.get(4..), year),
+            Self::IsCodeOrganismeNonFedere => {
+                let letter = s.bytes().any(|b| b.is_ascii_alphabetic());
+                s.len() == 9 && letter && s.bytes().all(|b| b.is_ascii_alphanumeric())
+            }
+        })
+    }
+}
 
 /// DSN-Val compares calendar years only.
 fn recent(birth: Option<&str>, year: i32) -> bool {

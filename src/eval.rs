@@ -1,14 +1,13 @@
-//! What the compiled rules call. tools/rules/src/rust.rs writes the calls.
+//! What the compiled rules call. tools/rules/src/dsl.rs writes the calls.
 use crate::{
     date,
-    id::{Id, id},
-    norm::{Pattern, Table, compare_numbers, numeric},
+    norm::{Id, Kind, Pattern, Ref, Table, ids},
     tree::{At, Tree},
     values::Predicate,
 };
 use bigdecimal::BigDecimal;
 use jiff::{ToSpan, civil::Date};
-use std::{borrow::Cow, cmp::Ordering};
+use std::{borrow::Cow, cmp::Ordering, marker::PhantomData};
 
 /// The rule cannot produce a verdict for this input.
 pub struct Skipped;
@@ -19,24 +18,14 @@ pub type Text<'a> = Option<Cow<'a, str>>;
 
 pub struct Scope<'a> {
     pub tree: &'a Tree<'a>,
-    pub tables: &'static [&'static Table],
+    pub tables: &'a [Ref<Table>],
     /// The block that runs the rule.
     pub root: At,
     pub year: i32,
 }
 
-/// How to compare two values.
-#[derive(Clone, Copy)]
-pub enum Kind {
-    Text,
-    Number,
-    Date,
-    /// Numbers cut from a text. Unusable ones make the comparison false
-    /// instead of skipping the rule.
-    Digits,
-    /// The same for the months MMYYYY.
-    Month,
-}
+/// What a rule written in the language of the norm becomes.
+pub type Condition = fn(&Scope<'_>) -> Result<bool>;
 
 #[derive(Clone, Copy)]
 pub enum Function {
@@ -53,6 +42,33 @@ pub enum Function {
     MonthStart,
     MonthEnd(u32),
     AddDays(i32),
+}
+
+/// The order of two numbers from their digits, or nothing if one is not a number.
+pub fn compare_numbers(left: &str, right: &str) -> Option<Ordering> {
+    /// The sign, and the digits without the zeros around them.
+    fn parts(text: &str) -> Option<(bool, &str, &str)> {
+        let digits = text.strip_prefix('-').unwrap_or(text);
+        let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
+        let (whole, fraction) = (whole.trim_start_matches('0'), fraction.trim_end_matches('0'));
+        let negative = digits.len() != text.len() && !(whole.is_empty() && fraction.is_empty());
+        numeric(text).then_some((negative, whole, fraction))
+    }
+    let (minus, a, b) = parts(left)?;
+    let (other, x, y) = parts(right)?;
+    let order = (a.len(), a, b).cmp(&(x.len(), x, y));
+    Some(match (minus, other) {
+        (true, false) => Ordering::Less,
+        (false, true) => Ordering::Greater,
+        (true, true) => order.reverse(),
+        (false, false) => order,
+    })
+}
+
+pub fn numeric(text: &str) -> bool {
+    let (whole, fraction) = text.split_once('.').unwrap_or((text, "0"));
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    digits(whole.strip_prefix('-').unwrap_or(whole)) && digits(fraction)
 }
 
 fn decimal(text: &str) -> Result<BigDecimal> {
@@ -187,8 +203,10 @@ pub fn member(kind: Kind, value: Text<'_>, items: &[&str]) -> Result<bool> {
     })
 }
 
-pub fn matches(pattern: &Pattern, value: Text<'_>) -> bool {
-    value.is_some_and(|value| pattern.is_match(&value))
+/// The build writes the place of the pattern in the norms.
+pub fn matches(pattern: u16, value: Text<'_>) -> bool {
+    let pattern = Ref::<Pattern>(pattern, PhantomData);
+    value.is_some_and(|value| pattern.get().is_match(&value))
 }
 
 /// The month after the declaration bounds the period code.
@@ -220,7 +238,7 @@ impl<'a> Scope<'a> {
 
     pub fn present(&self, from: At, up: usize, id: Id) -> bool {
         let mut found = self.find(from, up, id).iter();
-        found.any(|at| id.is_block() || !self.tree.text(*at).is_empty())
+        found.any(|at| id == id.block() || !self.tree.text(*at).is_empty())
     }
 
     /// A repeated field has no single value.
@@ -243,15 +261,13 @@ impl<'a> Scope<'a> {
         Ok(Some(amounts.sum::<Result<f64>>()?.to_string().into()))
     }
 
+    #[expect(clippy::needless_pass_by_value, reason = "the build writes every call alike")]
     pub fn check(&self, predicate: Predicate, value: Text<'_>) -> Result<bool> {
-        match value {
-            Some(value) => (predicate.test)(&value, self.year).ok_or(Skipped),
-            None => Ok(predicate.if_absent),
-        }
+        predicate.test(value.as_deref(), self.year).ok_or(Skipped)
     }
 
     pub fn listed(&self, table: usize, value: Text<'_>) -> bool {
-        self.tables.get(table).zip(value).is_some_and(|(table, value)| table.contains(&value))
+        self.tables.get(table).zip(value).is_some_and(|(table, value)| table.get().contains(&value))
     }
 
     /// Whether the block of the rule holds a field other than these.
@@ -268,21 +284,21 @@ impl<'a> Scope<'a> {
     fn replaced(&self, left: At, right: At) -> bool {
         let tree = self.tree;
         let replaces = |declaration| {
-            let kind = tree.value(declaration, id!("S20.G00.05.002"));
+            let kind = tree.value(declaration, ids::S20_G00_05_002);
             matches!(kind, Some("03" | "04" | "05"))
         };
         let contracts = |employee| -> Vec<_> {
-            let contracts = tree.within(employee, id!("S21.G00.40")).iter();
-            contracts.map(|at| tree.value(*at, id!("S21.G00.40.001"))).collect()
+            let contracts = tree.within(employee, ids::S21_G00_40).iter();
+            contracts.map(|at| tree.value(*at, ids::S21_G00_40_001)).collect()
         };
         let same = |a: &At, b: &At| {
-            let identity = |at: At| tree.value(at, id!("S21.G00.30.001")).map(str::to_lowercase);
+            let identity = |at: At| tree.value(at, ids::S21_G00_30_001).map(str::to_lowercase);
             let (x, y) = (contracts(*a), contracts(*b));
             let shared = x.iter().any(|start| start.is_some() && y.contains(start));
             identity(*a) == identity(*b) && x.len() == y.len() && (x.is_empty() || shared)
         };
         // With equal employee counts, one matching pair suffices.
-        let [a, b] = [left, right].map(|at| tree.within(at, id!("S21.G00.30")));
+        let [a, b] = [left, right].map(|at| tree.within(at, ids::S21_G00_30));
         replaces(left) != replaces(right)
             && a.len() == b.len()
             && (a.is_empty() || a.iter().any(|a| b.iter().any(|b| same(a, b))))
@@ -291,7 +307,30 @@ impl<'a> Scope<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::{At, Skipped, days, every, required};
+    use super::{At, Skipped, compare_numbers, days, every, required};
+    use std::cmp::Ordering;
+
+    #[test]
+    fn numbers_compare_by_value() {
+        for (left, right, order) in [
+            ("1", "1.00", Ordering::Equal),
+            ("007", "7", Ordering::Equal),
+            ("-0.00", "0", Ordering::Equal),
+            ("9", "10", Ordering::Less),
+            ("0.5", "0.45", Ordering::Greater),
+            ("0.05", "0.5", Ordering::Less),
+            ("-2", "-1.99", Ordering::Less),
+            ("-1", "0.01", Ordering::Less),
+            ("99999999999999999999.99", "99999999999999999999.98", Ordering::Greater),
+        ] {
+            assert_eq!(compare_numbers(left, right), Some(order), "{left} {right}");
+            assert_eq!(compare_numbers(right, left), Some(order.reverse()), "{right} {left}");
+        }
+        for text in ["", "-", ".5", "1.", "+1", "1e5", "1,5"] {
+            assert_eq!(compare_numbers(text, "1"), None, "{text}");
+            assert_eq!(compare_numbers("1", text), None, "{text}");
+        }
+    }
 
     #[test]
     fn required_distinguishes_absent_from_empty() {

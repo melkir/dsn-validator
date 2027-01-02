@@ -50,7 +50,11 @@ mod mac {
     }
 
     /// The system measures from the bottom of the window.
-    #[expect(clippy::cast_possible_truncation, reason = "a window is not that large")]
+    #[expect(
+        clippy::as_conversions,
+        clippy::cast_possible_truncation,
+        reason = "a window is not that large"
+    )]
     fn measure(window: &NSWindow) -> Option<Buttons> {
         let place = |button| {
             let button = window.standardWindowButton(button)?;

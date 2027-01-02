@@ -4,7 +4,7 @@ import { rename, rm } from "node:fs/promises"
 import { $ } from "bun"
 
 const FEED = "https://net-entreprise-scraper.melkir.workers.dev/"
-const PINNED = ["tools/rules/src/norm.rs", "reference/SHA256SUMS", "mise.toml", "README.md", "js/README.md"]
+const PINNED = ["src/model.rs", "reference/SHA256SUMS", "mise.toml", "README.md", "js/README.md"]
 /** The parts of DSN-Val that the engine reproduces: the norm and its Java functions. */
 const PARTS = ["plugins/n4ds.dsn.p03v01.all_*", "plugins/fr.cnav.saturne.validator_*"]
 

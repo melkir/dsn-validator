@@ -1,6 +1,6 @@
 //! What a check found.
-use crate::norm::{Block, Edition};
-pub use dsn_norms::Severity;
+pub use crate::norm::Severity;
+use crate::norm::{Block, Edition, RuleText};
 use serde::Serialize;
 use std::{borrow::Cow, collections::BTreeSet};
 
@@ -104,8 +104,9 @@ impl Report {
     }
 }
 
-/// Problems that do not come from a rule of the norm.
-pub(crate) enum Anomaly {
+/// A problem that is found.
+pub(crate) enum Anomaly<'a> {
+    Rule(&'static RuleText),
     EmptyFile,
     Malformed,
     Spaces,
@@ -114,8 +115,8 @@ pub(crate) enum Anomaly {
     Detached,
     UnknownDeclaration,
     Order,
-    MissingBlock(&'static str, String),
-    ExcessBlock(String),
+    MissingBlock(&'a Block),
+    ExcessBlock(&'a Block),
     Mandatory,
     Forbidden,
     Empty,
@@ -125,86 +126,78 @@ pub(crate) enum Anomaly {
     DateShape,
     Date,
     Characters,
-    Value(&'static [&'static str]),
+    Value(&'a [&'static str]),
 }
 
-impl Anomaly {
+impl Anomaly<'_> {
     /// The codes that every check covers.
     pub(crate) const CHECKED: [&str; 17] = [
         "CSL-00", "CSL-01", "CSL-02", "CSL-03", "CSL-04", "CSL-05", "CSL-11", "CST-01", "CST-02",
         "CST-03", "CST-04", "CST-06", "CV01", "CV02", "CV10", "CV11", "CV12",
     ];
 
-    pub(crate) fn missing(block: &Block) -> Self {
-        let Block { id, name, .. } = block;
-        Self::MissingBlock(id, format!("Le bloc obligatoire {id} ({name}) est absent."))
-    }
-
-    pub(crate) fn excess(block: &Block) -> Self {
-        let problem = match block.max {
-            Some(0) => "est interdit pour cette nature de déclaration",
-            Some(1) => "ne peut être présent qu'une seule fois",
-            _ => "est présent trop de fois",
-        };
-        Self::ExcessBlock(format!("Le bloc {} ({}) {problem}.", block.id, block.name))
-    }
-
-    /// The block that is missing.
-    pub(crate) fn block(&self) -> Option<&'static str> {
-        let Self::MissingBlock(id, _) = self else { return None };
-        Some(id)
+    pub(crate) fn severity(&self) -> Severity {
+        if let Self::Rule(text) = self { text.severity } else { Severity::Error }
     }
 
     /// The code of DSN-Val and its explanation.
-    pub(crate) fn describe(self) -> (&'static str, Cow<'static, str>) {
-        const LISTED: usize = 12;
-        let (code, text) = match self {
-            Self::EmptyFile => ("empty-input", "Le fichier est vide."),
-            Self::Malformed => (
-                "malformed-record",
-                "La ligne n'est pas une rubrique valide. Format attendu : S10.G00.00.001,'valeur'.",
-            ),
-            Self::Spaces => {
-                ("CV01", "La ligne contient des espaces ou des caractères de contrôle interdits.")
-            }
-            Self::Size => ("CV02", "La valeur doit comporter entre 1 et 256 caractères."),
-            Self::UnknownField => ("CV10", "La rubrique n'existe pas dans la norme."),
-            Self::Detached => {
-                ("CV11", "Le bloc n'est pas attendu à cet endroit. Ses rubriques sont ignorées.")
-            }
-            Self::UnknownDeclaration => (
-                "CV12",
-                "La nature de la déclaration n'est pas reconnue. Le contenu de la déclaration est ignoré.",
-            ),
-            Self::Order => ("CST-01", "Le bloc n'est pas dans l'ordre prévu par la norme."),
-            Self::MissingBlock(_, text) | Self::ExcessBlock(text) => {
-                return ("CST-02", text.into());
-            }
-            Self::Mandatory => ("CST-03", "La rubrique obligatoire est absente."),
-            Self::Forbidden => {
-                ("CST-04", "La rubrique est interdite pour cette nature de déclaration.")
-            }
-            Self::Empty => ("CST-06", "La rubrique est vide."),
-            Self::Pattern => ("CSL-00", "La valeur ne respecte pas le format attendu."),
-            Self::Length { min, max } if min == max => {
-                let text = format!("La valeur doit comporter exactement {min} caractères.");
-                return ("CSL-01", text.into());
-            }
-            Self::Length { min, max } => {
-                let text = format!("La valeur doit comporter entre {min} et {max} caractères.");
-                return ("CSL-01", text.into());
-            }
-            Self::Number => ("CSL-02", "La valeur doit être numérique."),
-            Self::DateShape => ("CSL-03", "La date doit être au format JJMMAAAA."),
-            Self::Date => ("CSL-04", "La date n'existe pas dans le calendrier."),
-            Self::Characters => ("CSL-05", "La valeur contient des caractères interdits."),
-            Self::Value(values) if values.len() <= LISTED => {
+    pub(crate) fn describe(&self) -> (&'static str, Cow<'static, str>) {
+        let fixed = |code, text: &'static str| (code, text.into());
+        match self {
+            Self::Rule(rule) => fixed(rule.code, rule.message),
+            Self::EmptyFile => fixed("empty-input", "Le fichier est vide."),
+            Self::Malformed => fixed("malformed-record", MALFORMED),
+            Self::Spaces => fixed("CV01", SPACES),
+            Self::Size => fixed("CV02", "La valeur doit comporter entre 1 et 256 caractères."),
+            Self::UnknownField => fixed("CV10", "La rubrique n'existe pas dans la norme."),
+            Self::Detached => fixed("CV11", DETACHED),
+            Self::UnknownDeclaration => fixed("CV12", UNKNOWN),
+            Self::Order => fixed("CST-01", "Le bloc n'est pas dans l'ordre prévu par la norme."),
+            Self::MissingBlock(block) => ("CST-02", missing(block).into()),
+            Self::ExcessBlock(block) => ("CST-02", excess(block).into()),
+            Self::Mandatory => fixed("CST-03", "La rubrique obligatoire est absente."),
+            Self::Forbidden => fixed("CST-04", FORBIDDEN),
+            Self::Empty => fixed("CST-06", "La rubrique est vide."),
+            Self::Pattern => fixed("CSL-00", "La valeur ne respecte pas le format attendu."),
+            Self::Length { min, max } => ("CSL-01", length(*min, *max).into()),
+            Self::Number => fixed("CSL-02", "La valeur doit être numérique."),
+            Self::DateShape => fixed("CSL-03", "La date doit être au format JJMMAAAA."),
+            Self::Date => fixed("CSL-04", "La date n'existe pas dans le calendrier."),
+            Self::Characters => fixed("CSL-05", "La valeur contient des caractères interdits."),
+            Self::Value(values) if values.len() > 12 => fixed("CSL-11", UNLISTED),
+            Self::Value(values) => {
                 let values = values.join(", ");
-                let text = format!("La valeur doit être l'une des suivantes : {values}.");
-                return ("CSL-11", text.into());
+                ("CSL-11", format!("La valeur doit être l'une des suivantes : {values}.").into())
             }
-            Self::Value(_) => ("CSL-11", "La valeur ne fait pas partie des valeurs autorisées."),
-        };
-        (code, text.into())
+        }
     }
+}
+
+const MALFORMED: &str =
+    "La ligne n'est pas une rubrique valide. Format attendu : S10.G00.00.001,'valeur'.";
+const SPACES: &str = "La ligne contient des espaces ou des caractères de contrôle interdits.";
+const DETACHED: &str = "Le bloc n'est pas attendu à cet endroit. Ses rubriques sont ignorées.";
+const UNKNOWN: &str = "La nature de la déclaration n'est pas reconnue. Le contenu de la \
+                       déclaration est ignoré.";
+const FORBIDDEN: &str = "La rubrique est interdite pour cette nature de déclaration.";
+const UNLISTED: &str = "La valeur ne fait pas partie des valeurs autorisées.";
+
+fn missing(block: &Block) -> String {
+    format!("Le bloc obligatoire {} ({}) est absent.", block.id.name(), block.name)
+}
+
+fn excess(block: &Block) -> String {
+    let problem = match block.max {
+        Some(0) => "est interdit pour cette nature de déclaration",
+        Some(1) => "ne peut être présent qu'une seule fois",
+        _ => "est présent trop de fois",
+    };
+    format!("Le bloc {} ({}) {problem}.", block.id.name(), block.name)
+}
+
+fn length(min: usize, max: usize) -> String {
+    if min == max {
+        return format!("La valeur doit comporter exactement {min} caractères.");
+    }
+    format!("La valeur doit comporter entre {min} et {max} caractères.")
 }

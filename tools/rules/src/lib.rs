@@ -6,24 +6,36 @@
 mod dsl;
 mod emf;
 mod java;
+#[path = "../../../src/model.rs"]
+pub mod model;
 mod norm;
-mod rust;
-
-pub use norm::{EDITIONS, Edition};
 
 use anyhow::{Context, Result};
-use dsn_norms as stored;
-use norm::{Active, Block, Blocks, Format, Norm, Operand, Rule, Spec, Test};
-use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
-    fmt::Write,
-    hash::Hash,
+use model::{
+    Block, Blocks, Edition, Format, Id, Name, Norm, Norms, Pattern, Ref, Rule, Table, digits,
 };
+use norm::Source;
+use regex::Regex;
+use serde::Serialize;
+use std::{
+    collections::{BTreeMap, HashMap},
+    fmt::Write,
+    marker::PhantomData,
+};
+
+/// The norms for the engine. Both hold data of DSN-Val, so they must stay out of Git.
+pub struct Generated {
+    /// The rules in Rust, for src/eval.rs.
+    pub code: String,
+    /// Everything else, for src/norm.rs. The compiler takes seconds to check as many
+    /// constants, and no time to embed bytes.
+    pub data: Vec<u8>,
+}
 
 /// Different items of one type, each kept once.
 struct Pool<T> {
     items: Vec<T>,
-    known: HashMap<T, usize>,
+    known: HashMap<Vec<u8>, Ref<T>>,
 }
 
 impl<T> Default for Pool<T> {
@@ -32,225 +44,138 @@ impl<T> Default for Pool<T> {
     }
 }
 
-impl<T: Clone + Eq + Hash> Pool<T> {
-    fn add(&mut self, item: T) -> usize {
-        let next = self.items.len();
-        *self.known.entry(item).or_insert_with_key(|item| {
-            self.items.push(item.clone());
-            next
+impl<T: Serialize> Pool<T> {
+    fn add(&mut self, item: T) -> Ref<T> {
+        let bytes = postcard::to_vec(&item).expect("plain data");
+        *self.known.entry(bytes).or_insert_with(|| {
+            self.items.push(item);
+            let place = u16::try_from(self.items.len() - 1).expect("the norms have few items");
+            Ref(place, PhantomData)
         })
     }
+
+    fn get(&self, Ref(place, _): Ref<T>) -> &T {
+        self.items.get(usize::from(place)).expect("only `add` makes places")
+    }
 }
 
-/// The items as the constants of an array.
-fn array(name: &str, kind: &str, items: &[String]) -> String {
-    let count = items.len();
-    format!("pub static {name}: [{kind}; {count}] = [\n{},\n];\n", items.join(",\n"))
-}
-
-/// The norms for the engine. Both hold data of DSN-Val, so they must stay out of Git.
-pub struct Generated {
-    /// The rules in Rust, for src/norm.rs.
-    pub code: String,
-    /// Everything else, for src/data.rs. The compiler takes seconds to check as many
-    /// constants, and no time to embed bytes.
-    pub data: Vec<u8>,
-}
-
+/// What both norms share.
 #[derive(Default)]
-struct Output<'a> {
+struct Output {
+    /// Every block, then every field. Their places are their numbers.
+    names: Vec<Name>,
+    patterns: Pool<Pattern>,
+    formats: Pool<Format>,
     /// The names of the tables that the rules look values up in.
     tables: Pool<String>,
-    patterns: Pool<String>,
-    formats: Pool<stored::Format<'a>>,
-    specs: Pool<stored::Spec<'a>>,
-    /// The bodies of the functions, and the rules that run each of them.
+    /// The bodies of the functions that rules run.
     functions: Pool<String>,
-    codes: BTreeMap<usize, BTreeSet<&'a str>>,
-    /// The functions of src/java.rs that the rules call.
-    natives: Pool<String>,
-    rules: Pool<stored::Rule<'a>>,
-    blocks: Pool<stored::Block<'a>>,
-    /// Every field, then every block. Their places are their numbers.
-    ids: Vec<String>,
+    rules: Pool<Rule>,
+    blocks: Pool<Block>,
 }
 
-fn texts<'a>(items: impl IntoIterator<Item = &'a String>) -> Vec<&'a str> {
-    items.into_iter().map(String::as_str).collect()
+/// Rewrite a Java pattern that must match a whole text.
+fn full_pattern(source: &str) -> Result<String> {
+    // Java's default digit and whitespace classes are ASCII-only.
+    let source = source.replace(r"\d", "[0-9]").replace(r"\s", r"[\x09-\x0d ]").replace(r"\/", "/");
+    let source = format!(r"\A(?:{source})\z");
+    Regex::new(&source)?;
+    Ok(source)
 }
 
-/// The fields of the norms, then their blocks.
-fn identifiers(norms: &[Norm]) -> Vec<String> {
-    let (mut fields, mut blocks) = (BTreeSet::new(), BTreeSet::new());
-    for norm in norms {
-        let profiles = norm.profiles.iter().map(|profile| &profile.blocks);
-        for (id, block) in profiles.chain([&norm.base]).flatten() {
-            blocks.insert(id.clone());
-            fields.extend(block.fields.keys().cloned());
-        }
+impl Output {
+    fn new(sources: &[Source]) -> Result<Self> {
+        let names = sources.iter().flat_map(Source::names).map(|name| Some((digits(name)?, name)));
+        let names =
+            names.collect::<Option<BTreeMap<u32, &'static str>>>().context("a strange name")?;
+        let numbers: HashMap<&str, Id> =
+            (0..).map(Id).zip(names.values()).map(|(id, name)| (*name, id)).collect();
+        let names = names.values().map(|text| {
+            let block = numbers.get(text.get(..10)?)?;
+            Some(Name { text, block: *block })
+        });
+        let names = names.collect::<Option<_>>().context("a field without a block")?;
+        Ok(Self { names, ..Self::default() })
     }
-    fields.into_iter().chain(blocks).collect()
-}
 
-impl<'a> Output<'a> {
     /// The number of a field or block.
-    fn number(&self, id: &str) -> Result<u16> {
-        let place = self.ids.iter().position(|known| known == id);
-        Ok(place.with_context(|| format!("unknown {id}"))?.try_into()?)
+    fn id(&self, name: &str) -> Result<Id> {
+        let place = self.names.iter().position(|known| known.text == name);
+        Ok(Id(place.with_context(|| format!("unknown {name}"))?.try_into()?))
     }
 
-    fn pattern(&mut self, source: &str) -> usize {
-        self.patterns.add(format!("Pattern::new({source:?})"))
+    fn name(&self, Id(place): Id) -> &Name {
+        self.names.get(usize::from(place)).expect("only `id` makes numbers")
     }
 
-    fn path(&self, path: &dsl::Path) -> Result<stored::Path> {
-        Ok(stored::Path { up: path.up, number: self.number(&path.id)? })
+    fn block_of(&self, id: Id) -> Id {
+        self.name(id).block
     }
 
-    fn format(&mut self, format: &'a Format) -> usize {
-        let Format { nature, pattern, min, max, values, meanings, tables } = format;
-        let pattern = pattern.as_ref().map(|source| self.pattern(source));
-        let [values, meanings, tables] = [values, meanings, tables].map(texts);
-        let (nature, min, max) = (*nature, *min, *max);
-        self.formats.add(stored::Format { nature, pattern, min, max, values, meanings, tables })
+    /// The constant that holds the number of a field or block.
+    fn constant(&self, id: Id) -> String {
+        self.name(id).text.replace('.', "_")
     }
 
-    fn spec(&mut self, id: &str, Spec { name, usage, format }: &'a Spec) -> Result<usize> {
-        let (number, format) = (self.number(id)?, self.format(format));
-        Ok(self.specs.add(stored::Spec { number, name, usage: *usage, format }))
+    fn pattern(&mut self, source: &str) -> Result<Ref<Pattern>> {
+        let source = full_pattern(source)?.leak();
+        Ok(self.patterns.add(Pattern { source, regex: <_>::default() }))
     }
 
-    fn test(&mut self, code: &'a str, test: &Test) -> Result<stored::Test> {
-        let (expr, operands) = match test {
-            Test::Unique => return Ok(stored::Test::Unique),
-            Test::Java(function) => {
-                return Ok(stored::Test::Native(self.natives.add(format!("java::{function}"))));
-            }
-            Test::Dsl { expr, operands } => (expr, operands),
-        };
-        let body = self.body(expr)?;
-        let function = self.functions.add(body);
-        self.codes.entry(function).or_default().insert(code);
-        let operands = operands.iter().map(|operand| {
-            Ok(match operand {
-                Operand::Single(at) => stored::Operand::Single(self.path(at)?),
-                Operand::BesideSubject(id) => stored::Operand::BesideSubject(self.number(id)?),
-            })
-        });
-        Ok(stored::Test::Compiled { function, operands: operands.collect::<Result<_>>()? })
+    /// The blocks by number.
+    fn blocks(&mut self, blocks: &BTreeMap<Id, Block>) -> Blocks {
+        let last = blocks.keys().last().map_or(0, |id| id.0 + 1);
+        let blocks = (0..last).map(|place| blocks.get(&Id(place)).cloned());
+        Blocks(blocks.map(|block| Some(self.blocks.add(block?))).collect())
     }
 
-    fn rule(&mut self, rule: &'a Rule) -> Result<usize> {
-        let Rule { code, severity, message, subject, fallback, fields, test } = rule;
-        let test = self.test(code, test).with_context(|| code.clone())?;
-        let (subject, fallback) = (self.path(subject)?, self.path(fallback)?);
-        let (severity, fields) = (*severity, texts(fields));
-        Ok(self.rules.add(stored::Rule {
-            code,
-            severity,
-            message,
-            subject,
-            fallback,
-            fields,
-            test,
-        }))
-    }
-
-    fn block(&mut self, id: &str, block: &'a Block) -> Result<usize> {
-        let Block { name, parent, children, order, min, max, forbidden, fields, rules } = block;
-        let fields = fields.iter().map(|(id, spec)| self.spec(id, spec));
-        let fields = fields.collect::<Result<_>>()?;
-        let rules = rules.iter().map(|Active { rule, if_absent }| {
-            Ok(stored::Active { rule: self.rule(rule)?, if_absent: *if_absent })
-        });
-        let rules = rules.collect::<Result<_>>()?;
-        let children = children.iter().map(|id| self.number(id));
-        Ok(self.blocks.add(stored::Block {
-            number: self.number(id)?,
-            name,
-            parent: self.number(parent).ok(),
-            children: children.collect::<Result<_>>()?,
-            order: *order,
-            min: *min,
-            max: *max,
-            forbidden: *forbidden,
-            fields,
-            rules,
-        }))
-    }
-
-    fn blocks(&mut self, blocks: &'a Blocks) -> Result<Vec<usize>> {
-        blocks.iter().map(|(id, block)| self.block(id, block)).collect()
-    }
-
-    /// Everything in a norm except its tables.
-    fn norm(&mut self, norm: &'a Norm) -> Result<stored::Edition<'a>> {
-        let allowed = self.pattern(&norm.allowed);
-        let base = self.blocks(&norm.base)?;
-        let profiles = norm.profiles.iter().map(|profile| {
-            let keys = profile.keys.iter();
-            let keys = keys.map(|(id, values)| Ok((self.number(id)?, texts(values))));
-            let keys = keys.collect::<Result<_>>()?;
-            Ok(stored::Profile { keys, blocks: self.blocks(&profile.blocks)? })
-        });
-        let profiles = profiles.collect::<Result<_>>()?;
-        let Edition { name, release, .. } = norm.edition;
-        Ok(stored::Edition { name, release, allowed, base, profiles, tables: Vec::new() })
-    }
-}
-
-impl Output<'_> {
     fn code(&self) -> Result<String> {
         let mut text =
             String::from("// Generated from the official norms. Never commit or publish it.\n");
-        let count = self.ids.len();
-        let fields = self.ids.iter().filter(|id| id.len() > 10).count();
-        writeln!(text, "pub const FIELDS: usize = {fields};")?;
-        writeln!(text, "pub const NAMES: [&str; {count}] = {:?};", self.ids)?;
-        let blocks = self.ids.iter().map(|id| self.number(norm::block_of(id)));
-        let blocks = blocks.collect::<Result<Vec<_>>>()?;
-        writeln!(text, "pub static BLOCK_OF: [u16; {count}] = {blocks:?};")?;
-        writeln!(text, "pub const RULE_COUNT: usize = {};", self.rules.items.len())?;
-        text += &array("PATTERNS", "Pattern", &self.patterns.items);
-        text += &array("NATIVES", "java::Rule", &self.natives.items);
-        let functions = (0..self.functions.items.len()).map(|number| format!("rule_{number}"));
-        text += &array("FUNCTIONS", "Condition", &functions.collect::<Vec<_>>());
-        for (number, body) in self.functions.items.iter().enumerate() {
-            for code in self.codes.get(&number).into_iter().flatten() {
-                writeln!(text, "// {code}")?;
-            }
-            writeln!(text, "fn rule_{number}(s: &Scope<'_>) -> Result<bool> {{\n    {body}\n}}")?;
+        let keys: Vec<_> = self.names.iter().filter_map(|name| digits(name.text)).collect();
+        writeln!(text, "pub static KEYS: [u32; {}] = {keys:?};", keys.len())?;
+        for (place, name) in self.names.iter().enumerate() {
+            writeln!(text, "pub const {}: Id = Id({place});", name.text.replace('.', "_"))?;
+        }
+        let functions = &self.functions.items;
+        let names: Vec<_> = (0..functions.len()).map(|place| format!("rule_{place}")).collect();
+        let (count, names) = (functions.len(), names.join(", "));
+        writeln!(text, "pub static FUNCTIONS: [Condition; {count}] = [{names}];")?;
+        for (place, body) in functions.iter().enumerate() {
+            writeln!(text, "fn rule_{place}(s: &Scope<'_>) -> Result<bool> {{\n    {body}\n}}")?;
         }
         Ok(text)
     }
 }
 
-/// The norms in the DSN-Val archives, in the order of `EDITIONS`.
+/// The norms in the DSN-Val archives, in the order of `Edition::ALL`.
 pub fn generate(archives: &[Vec<u8>]) -> Result<Generated> {
-    let norms = EDITIONS.into_iter().zip(archives).map(|(edition, archive)| {
-        Norm::load(edition, archive).with_context(|| format!("in DSN-Val {}", edition.release))
+    let sources = Edition::ALL.into_iter().zip(archives).map(|(edition, archive)| {
+        Source::read(edition, archive).with_context(|| format!("in DSN-Val {}", edition.release()))
     });
-    let norms = norms.collect::<Result<Vec<_>>>()?;
-    let mut output = Output { ids: identifiers(&norms), ..Output::default() };
-    let editions = norms.iter().map(|norm| output.norm(norm)).collect::<Result<Vec<_>>>()?;
+    let sources = sources.collect::<Result<Vec<_>>>()?;
+    let mut output = Output::new(&sources)?;
+    let norms =
+        sources.iter().map(|source| source.norm(&mut output)).collect::<Result<Vec<_>>>()?;
     let mut tables = Pool::default();
-    let editions = norms.iter().zip(editions).map(|(norm, edition)| {
+    let editions = norms.into_iter().map(|(norm, values)| {
         let own = output.tables.items.iter().map(|name| {
-            let values = norm.tables.get(name).into_iter().flatten();
-            tables.add(texts(values).join("\n"))
+            let values: Vec<_> = values.get(name.as_str()).into_iter().flatten().cloned().collect();
+            tables.add(Table(values.join("\n").leak()))
         });
-        stored::Edition { tables: own.collect(), ..edition }
+        Norm { tables: own.collect(), ..norm }
     });
     let editions = editions.collect::<Vec<_>>().try_into().ok().context("not two editions")?;
     let code = output.code()?;
-    let Output { formats, specs, rules, blocks, .. } = output;
-    let norms = stored::Norms {
-        tables: texts(&tables.items),
+    let Output { names, patterns, formats, rules, blocks, .. } = output;
+    let norms = Norms {
+        names,
+        patterns: patterns.items,
+        tables: tables.items,
         formats: formats.items,
-        specs: specs.items,
         rules: rules.items,
         blocks: blocks.items,
         editions,
     };
-    Ok(Generated { code, data: norms.write()? })
+    Ok(Generated { code, data: postcard::to_vec(&norms)? })
 }

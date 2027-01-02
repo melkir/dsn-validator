@@ -5,13 +5,13 @@
 //! end of the file. Everything else must come as an explicit edit, chosen by a
 //! person.
 use crate::{
-    check::TRAILER,
+    check::{DECLARATION, TRAILER},
     date,
-    input::{File, decode, is_utf8, parse},
-    norm::{DECLARATION, Format, Norm, block_of},
+    input::{self, File, decode, is_utf8},
+    norm::{Format, Norm, block_of},
     report::{Diagnostic, Outcome, Report, UTF8},
 };
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -80,9 +80,9 @@ pub struct Change {
 
 #[derive(Debug)]
 pub struct Correction<'a> {
-    /// The report on the original file.
-    pub report: Report,
-    after: Option<Report>,
+    /// The report on the original file, and the one on the output.
+    pub before: Report,
+    pub after: Report,
     /// The corrected file, in Latin-1. It is the original one if nothing changed.
     pub output: Cow<'a, [u8]>,
     pub changes: Vec<Change>,
@@ -92,26 +92,8 @@ pub struct Correction<'a> {
     pub introduced: Vec<Diagnostic>,
 }
 
-impl<'a> Correction<'a> {
-    fn unchanged(input: &'a [u8], report: Report) -> Self {
-        Self {
-            output: input.into(),
-            changes: Vec::new(),
-            resolved: Vec::new(),
-            introduced: Vec::new(),
-            report,
-            after: None,
-        }
-    }
-
-    /// The report on the output, even if nothing changed.
-    pub fn corrected(&self) -> &Report {
-        self.after.as_ref().unwrap_or(&self.report)
-    }
-}
-
 /// A line that is new without `before`, and deleted without `after`.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct Line {
     origin: Option<usize>,
     before: Option<String>,
@@ -145,15 +127,14 @@ impl Draft {
             origin: Some(index + 1),
             before: Some(line.into()),
             after: Some(line.into()),
-            reason: None,
-            edited: false,
+            ..Line::default()
         });
         Self { lines: lines.collect(), ending, utf8: is_utf8(input) }
     }
 
     fn output(&self) -> Vec<u8> {
         let lines: Vec<_> = self.lines.iter().filter_map(|line| line.after.as_deref()).collect();
-        // Every character comes from the file or from `record`.
+        // Every character comes from the file or from `writable`.
         lines.join(self.ending).chars().filter_map(|c| u8::try_from(c).ok()).collect()
     }
 
@@ -180,70 +161,83 @@ impl Draft {
         after.find(|at| id(*at) >= field || !continues(*at)).unwrap_or(index)
     }
 
-    fn apply(&mut self, norm: &Norm, edits: &[Edit]) -> Result<()> {
-        let accented = edits.iter().any(|edit| match &edit.action {
-            Action::Replace { value: text }
-            | Action::Rewrite { text }
-            | Action::Insert { value: text }
-            | Action::Append { value: text } => !text.is_ascii(),
-            Action::Delete | Action::Move { .. } => false,
-        });
-        ensure!(!(self.utf8 && accented), "{UTF8}");
-        let mut inserted: BTreeMap<usize, BTreeMap<&str, Line>> = BTreeMap::new();
-        let mut moved: BTreeMap<usize, Vec<Line>> = BTreeMap::new();
-        let known = |lines: &[Line], number: usize| {
-            // What follows the last line ending is no line.
-            let end = lines.last().is_none_or(|line| line.field().is_empty());
-            let found = (1..=lines.len() - usize::from(end)).contains(&number);
-            ensure!(found, "la ligne {number} n'existe pas");
-            Ok(())
-        };
-        for Edit { line: number, field, action } in edits {
-            known(&self.lines, *number)?;
-            let index = number - 1;
-            let field = field.as_deref();
-            if let Action::Move { after } = action {
-                known(&self.lines, *after)?;
-            }
-            if let Action::Insert { value } | Action::Append { value } = action {
-                let field = field.context("un ajout doit nommer sa rubrique")?;
-                let after = Some(record(norm, field, value)?);
-                let new = Line { origin: None, before: None, after, reason: None, edited: true };
-                if matches!(action, Action::Append { .. }) {
-                    moved.entry(*number).or_default().push(new);
-                    continue;
-                }
-                let at = self.place(index, field);
-                let present = self.lines.get(at).is_some_and(|line| line.field() == field);
-                let twice = inserted.entry(at).or_default().insert(field, new).is_some();
-                ensure!(!present && !twice, "{field} existe déjà près de la ligne {number}");
-                continue;
-            }
-            let Some(line) = self.lines.get_mut(index) else {
-                continue;
-            };
-            let held = line.field().to_string();
-            if let Some(field) = field {
-                ensure!(held == field, "la ligne {number} ne contient pas {field}");
-            }
-            ensure!(line.after == line.before, "la ligne {number} est modifiée deux fois");
-            line.edited = true;
-            line.after = match action {
-                Action::Replace { value } => Some(record(norm, &held, value)?),
-                Action::Rewrite { text } => Some(writable("la ligne", text)?.into()),
-                Action::Move { after } => {
-                    let new = Line { origin: None, before: None, edited: false, ..line.clone() };
-                    moved.entry(*after).or_default().push(new);
-                    None
-                }
-                Action::Insert { .. } | Action::Append { .. } | Action::Delete => None,
-            };
+    fn writable<'a>(&self, place: &str, text: &'a str) -> Result<&'a str> {
+        ensure!(!self.utf8 || text.is_ascii(), "{UTF8}");
+        ensure!(!text.contains(char::is_control), "caractère de contrôle dans {place}");
+        let latin = text.chars().all(|c| u8::try_from(c).is_ok());
+        ensure!(latin, "{place} contient un caractère absent de Latin-1");
+        Ok(text)
+    }
+
+    fn record(&self, norm: &Norm, field: &str, value: &str) -> Result<String> {
+        ensure!(norm.id(field).is_some(), "la rubrique {field} n'existe pas dans la norme");
+        Ok(format!("{field},'{}'", self.writable(field, value)?))
+    }
+
+    /// The index of a line.
+    fn index(&self, number: usize) -> Result<usize> {
+        // What follows the last line ending is no line.
+        let end = self.lines.last().is_none_or(|line| line.field().is_empty());
+        let known = (1..=self.lines.len() - usize::from(end)).contains(&number);
+        ensure!(known, "la ligne {number} n'existe pas");
+        Ok(number - 1)
+    }
+
+    /// A line to edit, which must hold this field if there is one.
+    fn line(&mut self, number: usize, field: Option<&str>) -> Result<&mut Line> {
+        let index = self.index(number)?;
+        let line = self.lines.get_mut(index).context("aucune ligne")?;
+        if let Some(field) = field {
+            ensure!(line.field() == field, "la ligne {number} ne contient pas {field}");
         }
-        for (at, lines) in inserted {
-            moved.entry(at).or_default().extend(lines.into_values());
+        ensure!(line.after == line.before, "la ligne {number} est modifiée deux fois");
+        line.edited = true;
+        Ok(line)
+    }
+
+    fn apply(&mut self, norm: &Norm, edits: &[Edit]) -> Result<()> {
+        // By position. Lines at the end of another one come before those at their own place,
+        // which are in the order of their fields.
+        let mut added: BTreeMap<(usize, Option<&str>), Vec<Line>> = BTreeMap::new();
+        for Edit { line: number, field, action } in edits {
+            let (index, field) = (self.index(*number)?, field.as_deref());
+            let named = || field.context("un ajout doit nommer sa rubrique");
+            let new = |after| Line { after: Some(after), edited: true, ..Line::default() };
+            match action {
+                Action::Insert { value } => {
+                    let field = named()?;
+                    let new = new(self.record(norm, field, value)?);
+                    let at = self.place(index, field);
+                    let added = added.entry((at, Some(field))).or_default();
+                    let present = self.lines.get(at).is_some_and(|line| line.field() == field);
+                    let twice = present || !added.is_empty();
+                    ensure!(!twice, "{field} existe déjà près de la ligne {number}");
+                    added.push(new);
+                }
+                Action::Append { value } => {
+                    let new = new(self.record(norm, named()?, value)?);
+                    added.entry((*number, None)).or_default().push(new);
+                }
+                Action::Replace { value } => {
+                    let held = self.line(*number, field)?.field().to_string();
+                    let text = self.record(norm, &held, value)?;
+                    self.lines.get_mut(index).context("aucune ligne")?.after = Some(text);
+                }
+                Action::Rewrite { text } => {
+                    let text = self.writable("la ligne", text)?.into();
+                    self.line(*number, field)?.after = Some(text);
+                }
+                Action::Delete => self.line(*number, field)?.after = None,
+                Action::Move { after } => {
+                    self.index(*after)?;
+                    let text = self.line(*number, field)?.after.take();
+                    let moved = Line { after: text, ..Line::default() };
+                    added.entry((*after, None)).or_default().push(moved);
+                }
+            }
         }
         // From the end, so that the other positions stay valid.
-        for (at, lines) in moved.into_iter().rev() {
+        for ((at, _), lines) in added.into_iter().rev() {
             self.lines.splice(at..at, lines);
         }
         Ok(())
@@ -266,19 +260,60 @@ impl Draft {
         }
         changes
     }
-}
 
-fn record(norm: &Norm, field: &str, value: &str) -> Result<String> {
-    ensure!(norm.field(field).is_some(), "la rubrique {field} n'existe pas dans la norme");
-    Ok(format!("{field},'{}'", writable(field, value)?))
-}
-
-fn writable<'a>(place: &str, text: &'a str) -> Result<&'a str> {
-    ensure!(!text.contains(char::is_control), "caractère de contrôle dans {place}");
-    if text.chars().any(|c| u8::try_from(c).is_err()) {
-        bail!("{place} contient un caractère absent de Latin-1");
+    /// Fix what has a single answer, on all lines or on those that an edit concerns, and keep
+    /// a fix only if it works. Returns nothing if there is nothing to fix.
+    fn repair(
+        &mut self,
+        norm: &Norm,
+        before: &[Diagnostic],
+        everywhere: bool,
+        year: i32,
+    ) -> Option<Report> {
+        if !before.iter().any(Diagnostic::fixable) {
+            return None;
+        }
+        let input = self.output();
+        let file = File::parse(norm, &input).unwrap_or_default();
+        let counted = self.lines.iter().any(|l| l.before.is_none() || l.after.is_none());
+        let mut lines = self.numbered();
+        let mut saved = BTreeMap::new();
+        for d in before {
+            let Some(number) = d.line else { continue };
+            let Some(line) = lines.get_mut(&number) else { continue };
+            let total = [FIELD_TOTAL, DECLARATION_TOTAL].contains(&d.code.as_str());
+            // The error of a missing total is on the line of another field.
+            let own = d.field.as_deref().is_none_or(|field| field == line.field());
+            // A value that also has stray spaces may miss a digit.
+            let twice = d.code.starts_with(VALUE) && saved.contains_key(&number);
+            if !own || twice || !(everywhere || line.edited || counted && total) {
+                continue;
+            }
+            let text = line.after.as_deref().unwrap_or_default();
+            if let Some((text, reason)) = repair(norm, &file, d, text) {
+                saved.entry(number).or_insert_with(|| line.clone());
+                (line.after, line.reason) = (Some(text), Some(reason));
+            }
+        }
+        if saved.is_empty() {
+            return None;
+        }
+        let after = norm.check(&self.output(), year);
+        let (attempted, doubtful) = (saved.len(), doubtful(before, &after));
+        saved.retain(|line, _| doubtful.contains(line));
+        if saved.is_empty() {
+            return Some(after);
+        }
+        let kept = saved.len() < attempted;
+        let mut lines = self.numbered();
+        for (number, line) in saved {
+            if let Some(changed) = lines.get_mut(&number) {
+                **changed = line;
+            }
+        }
+        // Restoring every candidate also restores the original report.
+        kept.then(|| norm.check(&self.output(), year))
     }
-    Ok(text)
 }
 
 /// Remove the spaces around the separator and the value. An empty value or a
@@ -331,20 +366,38 @@ fn rewrite(format: &Format, record: &str) -> Option<(String, &'static str)> {
     let value = value.strip_prefix('\'')?.strip_suffix('\'')?;
     let amount = amount(value).map(|new| (new, "Montant écrit avec un point et deux décimales."));
     let day = || Some((day(value)?, "Date écrite sans séparateur."));
-    let code = || Some((padded(value, format.values)?, "Code écrit comme dans la norme."));
+    let code = || Some((padded(value, &format.values)?, "Code écrit comme dans la norme."));
     let found = [amount, day(), code()].into_iter().flatten();
     let (new, reason) = found.into_iter().find(|(new, _)| format.anomalies(new).is_empty())?;
     Some((format!("{id},'{new}'"), reason))
 }
 
 /// The only possible correction of a line, if there is one.
-fn repair(code: &str, record: &str, totals: [usize; 2]) -> Option<(String, &'static str)> {
+fn repair(
+    norm: &Norm,
+    file: &File<'_>,
+    d: &Diagnostic,
+    record: &str,
+) -> Option<(String, &'static str)> {
     const TOTAL: &str = "Total recalculé. Vérifiez qu'aucune ligne ne manque dans le fichier.";
-    let [fields, declarations] = totals;
-    match code {
+    let kind = |field| file.texts.block(field);
+    match d.code.as_str() {
         SPACES => Some((trim(record)?, "Espaces superflus retirés.")),
-        FIELD_TOTAL => Some((format!("S90.G00.90.001,'{fields}'"), TOTAL)),
-        DECLARATION_TOTAL => Some((format!("S90.G00.90.002,'{declarations}'"), TOTAL)),
+        FIELD_TOTAL => {
+            // The lines up to the end of the block that holds the total.
+            let rest = file.fields.iter().skip(d.line?);
+            let own = rest.take_while(|field| !field.opens && kind(field) == TRAILER).count();
+            Some((format!("S90.G00.90.001,'{}'", d.line? + own), TOTAL))
+        }
+        DECLARATION_TOTAL => {
+            let kinds = input::blocks(&file.fields).filter_map(|block| block.first().map(kind));
+            let count = kinds.filter(|kind| *kind == DECLARATION).count();
+            Some((format!("S90.G00.90.002,'{count}'"), TOTAL))
+        }
+        code if code.starts_with(VALUE) => {
+            let spec = norm.field(norm.id(d.field.as_deref()?)?)?;
+            rewrite(spec.format.get(), record)
+        }
         _ => None,
     }
 }
@@ -373,12 +426,6 @@ fn keyed(report: &Report, origin: impl Fn(usize) -> Option<usize>) -> Diagnostic
         .collect()
 }
 
-#[derive(Clone, Copy)]
-enum Mode<'a> {
-    Automatic,
-    Edit(&'a [Edit]),
-}
-
 impl Diagnostic {
     /// Whether the line should not be there at all: the norm does not know its field, or
     /// forbids it. Some rules do only that, and say no more. Others forbid a field because of
@@ -402,179 +449,49 @@ impl Norm {
         Ok(draft.changes())
     }
 
-    /// Preview automatic changes using diagnostics from the same input, norm and year.
-    pub fn suggestions(&self, input: &[u8], diagnostics: &[Diagnostic], year: i32) -> Vec<Change> {
-        if !diagnostics.iter().any(Diagnostic::fixable) {
-            return Vec::new();
-        }
-        let mut draft = Draft::new(input);
-        self.repair(&mut draft, diagnostics, Mode::Automatic, year);
-        draft.changes()
-    }
-
-    /// Make the corrections that need no choice.
-    pub fn fix<'a>(&self, input: &'a [u8], year: i32) -> Result<Correction<'a>> {
-        self.automatic(input, self.check(input, year), year)
-    }
-
-    /// Preview remaining automatic fixes after a manual edit, which may change editions.
-    pub fn fix_after<'a>(&self, edit: &'a Correction<'_>, year: i32) -> Result<Correction<'a>> {
-        let report = edit.corrected();
-        if report.norm != self.edition().name() {
-            return self.fix(&edit.output, year);
-        }
-        self.automatic(&edit.output, report.clone(), year)
-    }
-
-    fn automatic<'a>(&self, input: &'a [u8], report: Report, year: i32) -> Result<Correction<'a>> {
-        if !report.diagnostics.iter().any(Diagnostic::fixable) {
-            return Ok(Correction::unchanged(input, report));
-        }
-        self.compare(input, Mode::Automatic, report, year)
-    }
-
-    /// Apply edits. These lines are also written as the norm expects, and the
-    /// totals follow when lines are added or removed. Nothing else changes.
-    pub fn edit<'a>(&self, input: &'a [u8], edits: &[Edit], year: i32) -> Result<Correction<'a>> {
-        self.revise(input, self.check(input, year), edits, year)
-    }
-
-    /// Apply edits to a file that this norm already checked, in the same year.
-    pub fn revise<'a>(
+    /// Apply edits to a file, given its report in the same year. These lines are also written
+    /// as the norm expects, and the totals follow when lines are added or removed. Nothing else
+    /// changes. Without any edit, make the corrections that need no choice.
+    pub fn correct<'a>(
         &self,
         input: &'a [u8],
-        report: Report,
+        before: Report,
         edits: &[Edit],
         year: i32,
     ) -> Result<Correction<'a>> {
-        self.compare(input, Mode::Edit(edits), report, year)
-    }
-
-    /// Correct a file, and compare the diagnostics before and after.
-    fn compare<'a>(
-        &self,
-        input: &'a [u8],
-        mode: Mode<'_>,
-        before: Report,
-        year: i32,
-    ) -> Result<Correction<'a>> {
+        if edits.is_empty() && !before.diagnostics.iter().any(Diagnostic::fixable) {
+            return Ok(Correction {
+                after: before.clone(),
+                before,
+                output: input.into(),
+                changes: Vec::new(),
+                resolved: Vec::new(),
+                introduced: Vec::new(),
+            });
+        }
         let mut draft = Draft::new(input);
-        let edited = match mode {
-            Mode::Automatic | Mode::Edit([]) => None,
-            Mode::Edit(edits) => {
-                draft.apply(self, edits)?;
-                let output = draft.output();
-                let report = self.check(&output, year);
-                // The edits may name another norm, which must be a known one.
-                let unknown = |report: &Report| report.outcome == Outcome::NotChecked;
-                ensure!(
-                    !unknown(&report) || !unknown(&Self::of(&output).check(&output, year)),
-                    "{}",
-                    report.notice
-                );
-                Some(report)
-            }
+        let (norm, edited) = if edits.is_empty() {
+            (self, before.clone())
+        } else {
+            draft.apply(self, edits)?;
+            let output = draft.output();
+            // The edits may name another norm, which must be a known one.
+            let norm = Self::of(&output);
+            let report = norm.check(&output, year);
+            ensure!(report.outcome != Outcome::NotChecked, "{}", report.notice);
+            (norm, report)
         };
-        let base = edited.as_ref().unwrap_or(&before);
-        let repaired = self.repair(&mut draft, &base.diagnostics, mode, year);
-        let Some(after) = repaired.or(edited) else {
-            return Ok(Correction::unchanged(input, before));
-        };
-        let changes = draft.changes();
-        let output = draft.output();
+        let repaired = draft.repair(norm, &edited.diagnostics, edits.is_empty(), year);
+        let after = repaired.unwrap_or(edited);
+        let (output, changes) = (draft.output(), draft.changes());
         let lines = draft.numbered();
         let old = keyed(&before, Some);
         let new = keyed(&after, |line| lines.get(&line)?.origin);
-        let resolved =
-            old.iter().filter(|(k, _)| !new.contains_key(*k)).map(|(_, d)| (*d).clone()).collect();
-        let introduced =
-            new.iter().filter(|(k, _)| !old.contains_key(*k)).map(|(_, d)| (*d).clone()).collect();
-        Ok(Correction {
-            report: before,
-            after: Some(after),
-            output: output.into(),
-            changes,
-            resolved,
-            introduced,
-        })
-    }
-
-    /// Fix what has a single answer, and keep a fix only if it works. Returns
-    /// nothing if there is nothing to fix.
-    fn repair(
-        &self,
-        draft: &mut Draft,
-        before: &[Diagnostic],
-        mode: Mode<'_>,
-        year: i32,
-    ) -> Option<Report> {
-        if matches!(mode, Mode::Edit(_)) && !before.iter().any(Diagnostic::fixable) {
-            return None;
-        }
-        let input = draft.output();
-        let mut file = parse(&input).unwrap_or_default();
-        self.open(&mut file);
-        let File { fields, texts } = &file;
-        let opened = fields.iter().filter(|field| field.opens);
-        let declarations = opened.filter(|field| block_of(texts.id(field)) == DECLARATION).count();
-        // The lines up to the end of the block that holds the total.
-        let lines_to = |number: usize| {
-            let own = fields.iter().skip(number).take_while(|field| !field.opens);
-            number + own.take_while(|field| block_of(texts.id(field)) == TRAILER).count()
+        let missing = |from: &Diagnostics<'_>, other: &Diagnostics<'_>| -> Vec<Diagnostic> {
+            let only = from.iter().filter(|(key, _)| !other.contains_key(*key));
+            only.map(|(_, d)| (*d).clone()).collect()
         };
-        let counted = draft.lines.iter().any(|l| l.before.is_none() || l.after.is_none());
-        let allowed = |line: &Line, code: &str| match mode {
-            Mode::Automatic => true,
-            Mode::Edit(_) => {
-                line.edited || counted && [FIELD_TOTAL, DECLARATION_TOTAL].contains(&code)
-            }
-        };
-        let mut lines = draft.numbered();
-        let mut saved = BTreeMap::new();
-        for diagnostic in before {
-            let Some(number) = diagnostic.line else {
-                continue;
-            };
-            let line = lines.get_mut(&number).filter(|line| allowed(line, &diagnostic.code));
-            let Some(line) = line else {
-                continue;
-            };
-            let text = line.after.as_deref().unwrap_or_default();
-            // The error of a missing total is on the line of another field.
-            let misplaced = diagnostic.field.as_deref().is_some_and(|field| field != line.field());
-            if misplaced && AUTOMATIC.contains(&diagnostic.code.as_str()) {
-                continue;
-            }
-            // A value that also has stray spaces may miss a digit.
-            let format = self.field(line.field()).map(|spec| spec.format);
-            let fix = match diagnostic.code.starts_with(VALUE) {
-                true if saved.contains_key(&number) => None,
-                true => format.and_then(|format| rewrite(format, text)),
-                false => repair(&diagnostic.code, text, [lines_to(number), declarations]),
-            };
-            if let Some((text, reason)) = fix {
-                saved.entry(number).or_insert_with(|| line.clone());
-                (line.after, line.reason) = (Some(text), Some(reason));
-            }
-        }
-        if saved.is_empty() {
-            return None;
-        }
-        let after = self.check(&draft.output(), year);
-        let attempted = saved.len();
-        let doubtful = doubtful(before, &after);
-        saved.retain(|line, _| doubtful.contains(line));
-        if saved.is_empty() {
-            return Some(after);
-        }
-        let kept = saved.len() < attempted;
-        let mut lines = draft.numbered();
-        for (number, line) in saved {
-            if let Some(changed) = lines.get_mut(&number) {
-                **changed = line;
-            }
-        }
-        // Restoring every candidate also restores the original report.
-        kept.then(|| self.check(&draft.output(), year))
+        let (resolved, introduced) = (missing(&old, &new), missing(&new, &old));
+        Ok(Correction { before, after, output: output.into(), changes, resolved, introduced })
     }
 }

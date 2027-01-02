@@ -1,26 +1,31 @@
 //! Rules that DSN-Val writes in Java rather than in the language of the norm.
-use crate::norm::Test;
+use crate::model::{
+    Fund::{General, Special},
+    Native,
+    Period::{Monthly, Termination},
+    Test,
+};
 
 /// Which code of the engine tests a rule.
 pub fn test(code: &str) -> Option<Test> {
-    Some(match code {
+    Some(Test::Native(match code {
         "S21.G00.30.001/CCH-14"
         | "S21.G00.30.020/CCH-14"
         | "S89.G00.91.001/CCH-13"
-        | "S89.G00.91.021/CCH-14" => Test::Unique,
-        "S21.G00.40.011/CCH-15" => Test::Java("activity"),
-        "S21.G00.41.001/CCH-13" => Test::Java("single_change"),
-        "S21.G00.41.028/CCH-11" => Test::Java("change_depth"),
-        "S21.G00.50.001/CCH-14" => Test::Java("payment_month"),
-        "S21.G00.51.011/CCH-11" => Test::Java("pay_kinds"),
-        "S21.G00.78.001/CCH-11" => Test::Java("monthly_special_base"),
-        "S21.G00.78.001/CCH-24" => Test::Java("monthly_general_base"),
-        "S21.G00.78.001/CCH-25" => Test::Java("termination_special_base"),
-        "S21.G00.78.001/CCH-26" => Test::Java("termination_general_base"),
-        "S90.G00.90.001/CST-11" => Test::Java("field_total"),
-        "S90.G00.90.002/CST-11" => Test::Java("declaration_total"),
+        | "S89.G00.91.021/CCH-14" => return Some(Test::Unique),
+        "S21.G00.40.011/CCH-15" => Native::Activity,
+        "S21.G00.41.001/CCH-13" => Native::SingleChange,
+        "S21.G00.41.028/CCH-11" => Native::ChangeDepth,
+        "S21.G00.50.001/CCH-14" => Native::PaymentMonth,
+        "S21.G00.51.011/CCH-11" => Native::PayKinds,
+        "S21.G00.78.001/CCH-11" => Native::Base(Monthly, Special),
+        "S21.G00.78.001/CCH-24" => Native::Base(Monthly, General),
+        "S21.G00.78.001/CCH-25" => Native::Base(Termination, Special),
+        "S21.G00.78.001/CCH-26" => Native::Base(Termination, General),
+        "S90.G00.90.001/CST-11" => Native::FieldTotal,
+        "S90.G00.90.002/CST-11" => Native::DeclarationTotal,
         _ => return None,
-    })
+    }))
 }
 
 /// The predicate that a rule named FIELD/CSL-11 applies to its field.

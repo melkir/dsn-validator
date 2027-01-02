@@ -1,12 +1,12 @@
 //! Compiles the norms of the official archives that `mise run setup` downloads.
 use anyhow::{Context, Result};
-use dsn_rules::Generated;
+use dsn_rules::{Generated, model::Edition};
 use std::{env, fs, path::PathBuf};
 
 fn main() -> Result<()> {
     println!("cargo::rerun-if-changed=build.rs");
-    let archives = dsn_rules::EDITIONS.iter().map(|edition| {
-        let path = format!(".cache/dsn-{}.zip", edition.release);
+    let archives = Edition::ALL.iter().map(|edition| {
+        let path = format!(".cache/dsn-{}.zip", edition.release());
         println!("cargo::rerun-if-changed={path}");
         fs::read(&path).with_context(|| format!("no {path}: run mise run setup"))
     });

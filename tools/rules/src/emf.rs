@@ -1,24 +1,11 @@
 //! Reader for the EMF binary files that hold the norm.
 //!
 //! The stream names each class and feature on first use but not the type of a
-//! feature, so the lists below supply it. An unknown feature is an error.
+//! feature, so `shape` supplies it. An unknown feature is an error.
 use anyhow::{Context, Result, bail, ensure};
 use std::{collections::HashMap, rc::Rc};
 
 const SIGNATURE: &[u8] = b"\x89emf\n\r\x1a\n\x00";
-const TEXTS: &str = " name description comment id longName version revision \
-    allowedCharactersRegex nameSpace namespacePrefix allowedBlockRegex allowedFieldRegex \
-    expression signature specification message dslExpression ruleClass regexp filename \
-    columnSeparator columnId serialisationHandler usage nature criticity type ";
-const NUMBERS: &str = " lowerBound upperBound minLength maxLength titleLineNumber newBound ";
-const FLAGS: &str = " declarationKey useAnomalyCounter strictSubContexts useTotalAnomalyCounter ";
-const LISTS: &str = " aliases macros externalFunctions declarations keyValues refinements fields \
-    children fieldContexts blockContexts rules datatypes values externalDataTables datasources \
-    value inhibitedRules ";
-const SINGLES: &str = " configurations headerBlock footerBlock declarationBlock \
-    reportConfiguration reference key field block context subject dataType dataSource dataTypes \
-    dataSources ";
-
 /// How a feature is stored.
 #[derive(Clone, Copy)]
 enum Shape {
@@ -32,7 +19,6 @@ enum Shape {
 enum Feature {
     Text(String),
     Number(i32),
-    Flag,
     /// Contained or linked objects, as positions in the file.
     Objects(Vec<usize>),
 }
@@ -76,7 +62,7 @@ impl<'a> Element<'a> {
     pub fn get(self, name: &str) -> Option<&'a str> {
         match self.feature(name)? {
             Feature::Text(text) => Some(text),
-            Feature::Number(_) | Feature::Flag | Feature::Objects(_) => None,
+            Feature::Number(_) | Feature::Objects(_) => None,
         }
     }
 
@@ -108,13 +94,16 @@ impl<'a> Element<'a> {
     }
 }
 
+/// A feature by its package and its place there.
+type Features = HashMap<(usize, usize), (Rc<str>, Shape)>;
+
 #[derive(Default)]
 struct Reader<'a> {
     rest: &'a [u8],
     packages: usize,
     files: usize,
     classes: Vec<String>,
-    features: HashMap<(usize, usize), (Rc<str>, Shape)>,
+    features: Features,
     objects: Vec<Object>,
 }
 
@@ -232,10 +221,8 @@ impl<'a> Reader<'a> {
                 let bytes = self.bytes(4)?.try_into()?;
                 Feature::Number(i32::from_be_bytes(bytes))
             }
-            Shape::Flag => {
-                self.bytes(1)?;
-                Feature::Flag
-            }
+            // Nothing reads the flags.
+            Shape::Flag => Feature::Number(self.bytes(1)?.len().try_into()?),
             Shape::One => Feature::Objects(self.object()?.into_iter().collect()),
             Shape::Many => {
                 let count = self.count()?;
@@ -247,22 +234,64 @@ impl<'a> Reader<'a> {
 }
 
 fn shape(kind: &str, name: &str) -> Result<Shape> {
-    // Three names hold an object in these classes, and a value elsewhere.
-    let object = match kind {
-        "Standard" => matches!(name, "message" | "rules"),
-        _ => kind.ends_with("Refinement") && matches!(name, "lowerBound" | "upperBound"),
-    };
-    let lists = [
-        (SINGLES, Shape::One),
-        (TEXTS, Shape::Text),
-        (NUMBERS, Shape::Number),
-        (FLAGS, Shape::Flag),
-        (LISTS, Shape::Many),
-    ];
-    let known = lists.iter().find(|(names, _)| names.split(' ').any(|known| known == name));
-    match known {
-        _ if object => Ok(Shape::One),
-        Some((_, shape)) => Ok(*shape),
-        None => bail!("unknown feature {kind}.{name}"),
+    // These hold an object in some classes, and a value elsewhere.
+    if kind == "Standard" && matches!(name, "message" | "rules")
+        || kind.ends_with("Refinement") && matches!(name, "lowerBound" | "upperBound")
+    {
+        return Ok(Shape::One);
     }
+    Ok(match name {
+        "configurations"
+        | "headerBlock"
+        | "footerBlock"
+        | "declarationBlock"
+        | "reportConfiguration"
+        | "reference"
+        | "key"
+        | "field"
+        | "block"
+        | "context"
+        | "subject"
+        | "dataType"
+        | "dataSource"
+        | "dataTypes"
+        | "dataSources" => Shape::One,
+        "name"
+        | "description"
+        | "comment"
+        | "id"
+        | "longName"
+        | "version"
+        | "revision"
+        | "allowedCharactersRegex"
+        | "nameSpace"
+        | "namespacePrefix"
+        | "allowedBlockRegex"
+        | "allowedFieldRegex"
+        | "expression"
+        | "signature"
+        | "specification"
+        | "message"
+        | "dslExpression"
+        | "ruleClass"
+        | "regexp"
+        | "filename"
+        | "columnSeparator"
+        | "columnId"
+        | "serialisationHandler"
+        | "usage"
+        | "nature"
+        | "criticity"
+        | "type" => Shape::Text,
+        "lowerBound" | "upperBound" | "minLength" | "maxLength" | "titleLineNumber"
+        | "newBound" => Shape::Number,
+        "declarationKey" | "useAnomalyCounter" | "strictSubContexts" | "useTotalAnomalyCounter" => {
+            Shape::Flag
+        }
+        "aliases" | "macros" | "externalFunctions" | "declarations" | "keyValues"
+        | "refinements" | "fields" | "children" | "fieldContexts" | "blockContexts" | "rules"
+        | "datatypes" | "values" | "externalDataTables" | "datasources" | "value"
+        | "inhibitedRules" => Shape::Many,
+        _ => bail!("unknown feature {kind}.{name}"),
+    })
 }

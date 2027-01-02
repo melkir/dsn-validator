@@ -1,14 +1,13 @@
 //! Offline checks for DSN declarations. Reports are always incomplete.
 mod check;
 mod correct;
-mod data;
 mod date;
 mod eval;
 #[cfg(not(target_arch = "wasm32"))]
 mod file;
-mod id;
 mod input;
 mod java;
+mod model;
 mod norm;
 mod outline;
 mod report;

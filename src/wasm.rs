@@ -55,9 +55,10 @@ pub extern "C" fn describe() -> isize {
 #[unsafe(no_mangle)]
 pub extern "C" fn fix(year: i32) -> isize {
     answer(|input| {
-        let correction = Norm::of(input).fix(input, year)?;
+        let norm = Norm::of(input);
+        let correction = norm.correct(input, norm.check(input, year), &[], year)?;
         Ok(serde_json::to_vec(&Fixed {
-            report: correction.corrected(),
+            report: &correction.after,
             output: decode(&correction.output),
             changes: &correction.changes,
         })?)

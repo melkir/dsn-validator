@@ -2,14 +2,14 @@
 //! out of the file until it is saved.
 use crate::{
     document::{Addition, Document, Kind, Record, Row, Scope},
-    draft::{Copy, Draft},
+    draft::Draft,
     later::Later,
 };
 use dsn_validator::{Action, Edit, replace};
 use std::{
     collections::{BTreeSet, VecDeque},
     fs::{self, File},
-    io::{self, ErrorKind},
+    io::ErrorKind,
     mem,
     ops::RangeInclusive,
     path::{Path, PathBuf},
@@ -23,18 +23,20 @@ const MEMORY: usize = 1 << 28;
 /// at once.
 const SETTLED: Duration = Duration::from_millis(500);
 
+/// What to tell of a file whose changes were not saved.
+const REPLACED: &str = "a été modifié par un autre programme. Annulez pour revenir à vos \
+                        modifications non enregistrées.";
+const MISSING: &str = "est introuvable. Vos modifications non enregistrées sont là.";
+
 /// A declaration to come back to, and what was selected in it.
 type Moment = (Arc<Vec<u8>>, Row);
 
 /// What is done to the declaration, one after the other.
 #[derive(Clone, Debug)]
 enum Step {
-    /// Give lines another value, or another text.
-    Set(Vec<Edit>),
+    Edit(Vec<Edit>, Then),
     /// Make every correction that needs no choice.
     Fix,
-    Add(Addition),
-    Delete(RangeInclusive<usize>),
     Undo,
     Redo,
     /// Take the file as another program wrote it.
@@ -44,21 +46,32 @@ enum Step {
     SaveAs(PathBuf, Option<PathBuf>),
 }
 
+/// What to select after an edit.
+#[derive(Clone, Copy, Debug)]
+enum Then {
+    /// Every line keeps its place.
+    Stay,
+    /// Type in the first line that was added.
+    Type(usize),
+    /// The row that replaces those removed from this line.
+    Next(usize),
+}
+
 impl Step {
     /// Whether what is on a line may be on another one after it.
     fn moves(&self) -> bool {
-        match self {
-            Self::Set(_) | Self::Fix | Self::Save | Self::SaveAs(..) => false,
-            Self::Add(_) | Self::Delete(_) | Self::Undo | Self::Redo | Self::Reload(_) => true,
-        }
+        matches!(
+            self,
+            Self::Edit(_, Then::Type(_) | Then::Next(_))
+                | Self::Undo
+                | Self::Redo
+                | Self::Reload(_)
+        )
     }
 
-    /// Whether it is about lines that are shown.
-    fn edits(&self) -> bool {
-        match self {
-            Self::Set(_) | Self::Fix | Self::Add(_) | Self::Delete(_) => true,
-            Self::Undo | Self::Redo | Self::Reload(_) | Self::Save | Self::SaveAs(..) => false,
-        }
+    /// Whether it changes what the user wrote.
+    fn changes(&self) -> bool {
+        matches!(self, Self::Edit(..) | Self::Fix | Self::Undo | Self::Redo)
     }
 }
 
@@ -75,6 +88,10 @@ type Work = (Task, Later<Document>);
 enum Input {
     Edits(Vec<Edit>),
     Bytes(Arc<Vec<u8>>),
+}
+
+fn edit(line: usize, action: Action) -> Edit {
+    Edit { line, field: None, action }
 }
 
 /// The box that the keyboard must reach in the next frame.
@@ -97,48 +114,6 @@ pub enum Reveal {
 pub enum Fold {
     Open,
     Closed,
-}
-
-/// What a tab starts with.
-struct Start {
-    shown: Arc<Vec<u8>>,
-    saved: Arc<Vec<u8>>,
-    /// What undoing gives back.
-    before: Option<Arc<Vec<u8>>>,
-    replaced: Option<Arc<Vec<u8>>>,
-    /// What to tell of the file.
-    notice: Option<&'static str>,
-}
-
-impl Start {
-    fn new(file: io::Result<Vec<u8>>, copy: Option<Copy>) -> io::Result<Self> {
-        let copy = copy.filter(|copy| file.as_ref().ok() != Some(&*copy.bytes));
-        let Some(copy) = copy else {
-            let saved = Arc::new(file?);
-            let shown = saved.clone();
-            return Ok(Self { shown, saved, before: None, replaced: None, notice: None });
-        };
-        let changes = copy.bytes.clone();
-        Ok(match file {
-            Ok(file) if copy.follows(&file) => {
-                let saved = Arc::new(file);
-                let before = Some(saved.clone());
-                Self { shown: changes, saved, before, replaced: None, notice: None }
-            }
-            Ok(file) => {
-                let saved = Arc::new(file);
-                let (shown, before) = (saved.clone(), Some(changes.clone()));
-                let notice = "a été modifié par un autre programme. Annulez pour revenir à vos \
-                              modifications non enregistrées.";
-                Self { shown, saved, before, replaced: Some(changes), notice: Some(notice) }
-            }
-            Err(_) => {
-                let notice = "est introuvable. Vos modifications non enregistrées sont là.";
-                let saved = Arc::default();
-                Self { shown: changes, saved, before: None, replaced: None, notice: Some(notice) }
-            }
-        })
-    }
 }
 
 /// A file in its own tab.
@@ -181,9 +156,21 @@ impl Editor {
     /// Read a file, with the changes of its copy if there is one.
     pub fn open(path: PathBuf, year: i32, draft: Option<PathBuf>) -> Result<Self, String> {
         let (draft, copy) = draft.map(|draft| Draft::open(draft, &path)).unzip();
-        let Start { shown, saved, before, replaced, notice } =
-            Start::new(fs::read(&path), copy.flatten()).map_err(|error| error.to_string())?;
-        let document = Document::new(shown, year);
+        let file = fs::read(&path);
+        let copy = copy.flatten().filter(|copy| file.as_ref().ok() != Some(&*copy.bytes));
+        // What is shown, what undoing gives back, and what to tell of the file.
+        let (saved, shown, before, notice) = match (file, copy) {
+            (Ok(file), None) => (Arc::new(file), None, None, None),
+            (Ok(file), Some(copy)) if copy.follows(&file) => {
+                let saved = Arc::new(file);
+                (saved.clone(), Some(copy.bytes), Some(saved), None)
+            }
+            (Ok(file), Some(copy)) => (Arc::new(file), None, Some(copy.bytes), Some(REPLACED)),
+            (Err(_), Some(copy)) => (Arc::default(), Some(copy.bytes), None, Some(MISSING)),
+            (Err(error), None) => return Err(error.to_string()),
+        };
+        let replaced = before.clone().filter(|_| shown.is_none());
+        let document = Document::new(shown.unwrap_or_else(|| saved.clone()), year);
         let at = Row::Field(document.unreadable().unwrap_or(1));
         let mut editor = Self {
             path,
@@ -324,7 +311,7 @@ impl Editor {
     /// What a line will hold once the steps are done, if they change it.
     pub fn coming(&self, line: usize) -> Option<&str> {
         self.tasks().rev().find_map(|task| {
-            let Step::Set(edits) = &task.step else { return None };
+            let Step::Edit(edits, Then::Stay) = &task.step else { return None };
             match &edits.iter().find(|edit| edit.line == line)?.action {
                 Action::Replace { value: text } | Action::Rewrite { text } => Some(&**text),
                 Action::Insert { .. }
@@ -355,9 +342,9 @@ impl Editor {
                 Record::Field(_) => Action::Replace { value: text },
                 Record::Unreadable(_) => Action::Rewrite { text },
             };
-            Edit { line, field: None, action }
+            edit(line, action)
         });
-        self.ask(Step::Set(edits.collect()));
+        self.ask(Step::Edit(edits.collect(), Then::Stay));
     }
 
     /// Make every correction that needs no choice.
@@ -367,7 +354,7 @@ impl Editor {
 
     /// Add a field or a block, to type its first value.
     pub fn add(&mut self, addition: Addition) {
-        self.ask(Step::Add(addition));
+        self.ask(Step::Edit(addition.edits, Then::Type(addition.line)));
     }
 
     /// The lines of the selected row, with those of all that it holds if it is a block.
@@ -382,7 +369,8 @@ impl Editor {
     pub fn delete(&mut self) {
         self.typing = None;
         if let Some(lines) = self.lines() {
-            self.ask(Step::Delete(lines));
+            let edits = lines.clone().map(|line| edit(line, Action::Delete)).collect();
+            self.ask(Step::Edit(edits, Then::Next(*lines.start())));
         }
     }
 
@@ -409,7 +397,8 @@ impl Editor {
     /// as it would be made to another one.
     fn ask(&mut self, step: Step) {
         self.commit();
-        if !(step.edits() && self.moving()) {
+        let edits = matches!(step, Step::Edit(..) | Step::Fix);
+        if !(edits && self.moving()) {
             self.waiting.push_back(Task { step, at: self.at });
         }
     }
@@ -462,9 +451,7 @@ impl Editor {
     pub fn unsaved(&self) -> bool {
         self.document.bytes != self.saved
             || self.typed()
-            || self
-                .tasks()
-                .any(|task| !matches!(task.step, Step::Reload(_) | Step::Save | Step::SaveAs(..)))
+            || self.tasks().any(|task| task.step.changes())
     }
 
     /// Start a frame: follow the file, and go on with the steps. The declaration changes only
@@ -499,18 +486,12 @@ impl Editor {
 
     /// What makes the next declaration, if the step needs one.
     fn input(&mut self, step: &Step) -> Option<Input> {
-        let edit = |line, action| Edit { line, field: None, action };
         Some(match step {
-            Step::Set(edits) => Input::Edits(edits.clone()),
+            Step::Edit(edits, _) => Input::Edits(edits.clone()),
             Step::Fix => {
                 let fixes = self.document.fixes.iter();
-                let fixes = fixes.map(|(line, fix)| (*line, fix.value.clone()));
-                let edits = fixes.map(|(line, value)| edit(line, Action::Replace { value }));
-                Input::Edits(edits.collect())
-            }
-            Step::Add(addition) => Input::Edits(addition.edits.clone()),
-            Step::Delete(lines) => {
-                Input::Edits(lines.clone().map(|line| edit(line, Action::Delete)).collect())
+                let action = |value: &String| Action::Replace { value: value.clone() };
+                Input::Edits(fixes.map(|(line, fix)| edit(*line, action(&fix.value))).collect())
             }
             Step::Undo => Input::Bytes(self.past.last()?.0.clone()),
             Step::Redo => Input::Bytes(self.future.last()?.0.clone()),
@@ -532,33 +513,22 @@ impl Editor {
         let moment = (before.bytes.clone(), task.at);
         let changes = (before.bytes != self.saved).then(|| before.bytes.clone());
         let replaced = self.replaced.take();
-        let undone = match task.step {
+        // Once a line is repaired, the next one is to be.
+        let unreadable = self.document.unreadable().map(Row::Field);
+        let repair = unreadable.filter(|_| unreadable != before.unreadable().map(Row::Field));
+        match &task.step {
             Step::Undo => {
                 self.future.push(moment);
-                self.past.pop()
+                let undone = self.past.pop();
+                self.select(undone.map_or(self.at, |(_, at)| at));
             }
             Step::Redo => {
                 self.past.push(moment);
-                self.future.pop()
+                let undone = self.future.pop();
+                self.select(undone.map_or(self.at, |(_, at)| at));
             }
-            Step::Set(_)
-            | Step::Fix
-            | Step::Add(_)
-            | Step::Delete(_)
-            | Step::Reload(_)
-            | Step::Save
-            | Step::SaveAs(..) => {
+            Step::Reload(bytes) => {
                 self.keep(moment);
-                None
-            }
-        };
-        // Once a line is repaired, the next one is to be.
-        let unreadable = self.document.unreadable();
-        let unreadable = unreadable.filter(|line| Some(*line) != before.unreadable());
-        match (&task.step, unreadable) {
-            (Step::Undo | Step::Redo, _) => self.select(undone.map_or(self.at, |(_, at)| at)),
-            (Step::Add(addition), _) => self.type_in(addition.line),
-            (Step::Reload(bytes), _) => {
                 self.saved = bytes.clone();
                 self.replaced = changes.or(replaced).filter(|changes| changes != bytes);
                 self.select(self.at);
@@ -568,14 +538,26 @@ impl Editor {
                     self.name()
                 ));
             }
-            (_, Some(line)) if self.typing.is_none() => self.select(Row::Field(line)),
-            (Step::Delete(lines), _) => self.select(self.after(*lines.start(), &before)),
-            // The user may be elsewhere by now.
-            (Step::Set(_) | Step::Fix | Step::Save | Step::SaveAs(..), _) => {
-                self.at = self.nearest(self.at);
-                self.mark();
+            Step::Edit(_, then) => {
+                self.keep(moment);
+                match (then, repair.filter(|_| self.typing.is_none())) {
+                    (Then::Type(line), _) => self.type_in(*line),
+                    (_, Some(row)) => self.select(row),
+                    (Then::Next(line), None) => self.select(self.after(*line, &before)),
+                    (Then::Stay, None) => self.stay(),
+                }
+            }
+            Step::Fix | Step::Save | Step::SaveAs(..) => {
+                self.keep(moment);
+                self.stay();
             }
         }
+    }
+
+    /// Keep the selection, as the user may be elsewhere by now.
+    fn stay(&mut self) {
+        self.at = self.nearest(self.at);
+        self.mark();
     }
 
     /// The row to select once those from a line were removed: the next one, or the one before if

@@ -91,7 +91,8 @@ impl Document {
 
     fn checked(bytes: Arc<Vec<u8>>, report: Report, year: i32) -> Self {
         let norm = Norm::of(&bytes);
-        let fixes = norm.suggestions(&bytes, &report.diagnostics, year).into_iter();
+        let fixes = norm.correct(&bytes, report.clone(), &[], year);
+        let fixes = fixes.map_or(Vec::new(), |fixes| fixes.changes).into_iter();
         let fixes = fixes.filter_map(|change| {
             // Every character comes from the file or from the norm.
             let after = change.after?.chars().map(u8::try_from).collect::<Result<Vec<_>, _>>();
@@ -122,15 +123,9 @@ impl Document {
 
     /// The declaration after some edits, which are refused together.
     pub fn edit(&self, edits: &[Edit]) -> Result<Self, String> {
-        let done = self.norm.revise(&self.bytes, self.report.clone(), edits, self.year);
+        let done = self.norm.correct(&self.bytes, self.report.clone(), edits, self.year);
         let done = done.map_err(|error| error.to_string())?;
-        let report = done.corrected().clone();
-        let bytes = Arc::new(done.output.into_owned());
-        Ok(if Norm::of(&bytes).edition() == self.norm.edition() {
-            Self::checked(bytes, report, self.year)
-        } else {
-            self.with(bytes)
-        })
+        Ok(Self::checked(Arc::new(done.output.into_owned()), done.after, self.year))
     }
 
     /// Name the items, and give them every section and anomaly.
@@ -342,15 +337,15 @@ impl Document {
         let header = header.and_then(|header| self.bytes_of(&header.lines)).unwrap_or_default();
         let blocks = self.norm.children(header, Some(section.block));
         let order: BTreeMap<_, _> = blocks.iter().map(|block| block.id).zip(0..).collect();
-        let held: Vec<_> = self.sections.get(self.within(at)).unwrap_or_default().iter().collect();
-        let held: Vec<_> = held.into_iter().filter(|below| below.parent == Some(at)).collect();
+        let held = self.sections.get(self.within(at)).unwrap_or_default();
+        let held = held.iter().filter(|below| below.parent == Some(at));
         let blocks = blocks.iter().filter(|block| {
-            let count = held.iter().filter(|below| below.block == block.id).count();
+            let count = held.clone().filter(|below| below.block == block.id).count();
             block.max.is_none_or(|max| count < max)
         });
         let blocks = blocks.map(|block| {
             // After those of its kind.
-            let next = held.iter().find(|below| order.get(below.block) > order.get(block.id));
+            let next = held.clone().find(|below| order.get(below.block) > order.get(block.id));
             let line = next.map_or(*whole.end() + 1, |next| *next.lines.start());
             let edits = block.fields.iter().map(|field| Edit {
                 line: line - 1,
@@ -375,7 +370,7 @@ impl Document {
         }
         let rules = self.norm.describe(field).into_iter().flat_map(|about| about.rules);
         let mut rules = rules.filter(|rule| rule.code == d.code && rule.fields.len() <= MANY);
-        let fields = rules.next().map_or(&[][..], |rule| rule.fields).iter();
+        let fields = rules.next().map_or(&[][..], |rule| &rule.fields).iter();
         fields.filter(|other| **other != field).filter_map(|id| self.nearest(line, id)).collect()
     }
 

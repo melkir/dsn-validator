@@ -65,7 +65,11 @@ pub fn lenient(s: &str, with_day: bool) -> bool {
         let (day, rest) = if with_day { number(s, 2)? } else { (1, s) };
         let (month, rest) = number(rest, 2)?;
         // Java narrows the year to an int, and its calendar has a last year.
-        #[expect(clippy::cast_possible_truncation, reason = "Java truncates here too")]
+        #[expect(
+            clippy::as_conversions,
+            clippy::cast_possible_truncation,
+            reason = "Java truncates here too"
+        )]
         let year = year(rest)? as i32;
         // The calendar repeats every 400 years, so any year has a valid equivalent.
         let equivalent = (2000 + year % 400).try_into().ok()?;

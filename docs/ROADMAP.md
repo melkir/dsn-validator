@@ -90,5 +90,4 @@ do not prove parity on every declaration.
   the window rarely moves. cpui is young, so `document.rs` and `editor.rs` do not know it, and its
   version is fixed. Each edit makes a new declaration, checked in another thread, as that takes
   one to three seconds on a file of 840,000 lines. Values can be changed meanwhile, but not lines
-  that are about to move. `explorer/clippy.toml` limits the size and the complexity of its
-  functions. Remove the crate if nobody uses it.
+  that are about to move. Remove the crate if nobody uses it.

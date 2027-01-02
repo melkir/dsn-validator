@@ -182,11 +182,13 @@ pub fn save(file: &Path, correction: &Correction<'_>) -> Result<String> {
 pub fn edit(file: &Path, edits: Edits) -> Result<(String, Outcome)> {
     let input = read(file)?;
     let year = year();
-    let correction = Norm::of(&input).edit(&input, &edits.all(&input)?, year)?;
+    let norm = Norm::of(&input);
+    let correction = norm.correct(&input, norm.check(&input, year), &edits.all(&input)?, year)?;
     let norm = Norm::of(&correction.output);
     let saved = save(file, &correction)?;
-    let remaining = norm.fix_after(&correction, year)?;
+    let report = correction.after.clone();
+    let remaining = norm.correct(&correction.output, report, &[], year)?;
     let advice = Advice { norm, resolved: &remaining.resolved };
-    let left = summary(file, &remaining.report, &advice);
-    Ok((saved + &left, remaining.report.outcome))
+    let left = summary(file, &remaining.before, &advice);
+    Ok((saved + &left, remaining.before.outcome))
 }

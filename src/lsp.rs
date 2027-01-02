@@ -4,7 +4,7 @@
 //! offered, and the editor applies the one that the person chooses.
 use crate::{LISTED, groups::hint, year};
 use anyhow::Result;
-use dsn_validator::{Action, Change, Edit, Norm, Outcome, Severity, UTF8, Usage};
+use dsn_validator::{Action, Change, Edit, Norm, Outcome, Report, Severity, UTF8, Usage};
 use lsp_server::{Connection, Message, Notification, Request, Response};
 use lsp_types::{
     CodeAction, CodeActionKind, CodeActionOptions, CodeActionParams, CodeActionProviderCapability,
@@ -32,14 +32,15 @@ struct Document {
     text: String,
     /// The file on the disk is in UTF-8, not in Latin-1.
     utf8: bool,
-    /// None until the current text is checked.
+    /// The text is new since the last check.
+    changed: bool,
+    /// Nothing if the text was not read well.
     checked: Option<Checked>,
 }
 
-#[derive(Default)]
 struct Checked {
     year: i32,
-    diagnostics: Vec<dsn_validator::Diagnostic>,
+    report: Report,
     /// The corrections with a single possible answer. They take a few more
     /// checks, so they wait until the editor asks for them.
     automatic: OnceCell<Vec<Change>>,
@@ -246,14 +247,15 @@ impl Document {
         };
         let input = self.input();
         let lines: Vec<_> = self.text.split('\n').collect();
-        let automatic = checked
-            .automatic
-            .get_or_init(|| norm.suggestions(&input, &checked.diagnostics, checked.year));
+        let automatic = checked.automatic.get_or_init(|| {
+            let fixes = norm.correct(&input, checked.report.clone(), &[], checked.year);
+            fixes.map_or(Vec::new(), |fixes| fixes.changes)
+        });
         let mut actions = Vec::new();
         for change in automatic.iter().filter(|change| chosen(Some(change.line))) {
             actions.push(self.action(label(change), vec![self.rewrite(&lines, change)], true));
         }
-        for d in checked.diagnostics.iter().filter(|d| chosen(d.line)) {
+        for d in checked.report.diagnostics.iter().filter(|d| chosen(d.line)) {
             for (title, edit) in choices(norm, d) {
                 // An edit that does not suit the line is not offered.
                 let changes = norm.apply(&input, &[edit]).unwrap_or_default();
@@ -340,7 +342,7 @@ fn label(change: &Change) -> String {
 impl Server {
     fn serve(mut self) -> Result<()> {
         loop {
-            let waiting = self.documents.values().any(|document| document.checked.is_none());
+            let waiting = self.documents.values().any(|document| document.changed);
             let received = if waiting {
                 self.connection.receiver.recv_timeout(PAUSE)
             } else {
@@ -382,7 +384,8 @@ impl Server {
                 let opened = serde_json::from_value::<DidOpenTextDocumentParams>(params)?;
                 let opened = opened.text_document;
                 let (uri, version, text) = (opened.uri, opened.version, opened.text);
-                let mut document = Document { uri, version, text, utf8: false, checked: None };
+                let mut document =
+                    Document { uri, version, text, utf8: false, changed: true, checked: None };
                 document.look_at_file();
                 self.documents.insert(document.uri.as_str().into(), document);
             }
@@ -394,14 +397,14 @@ impl Server {
                     (self.documents.get_mut(id.uri.as_str()), text)
                 {
                     (document.version, document.text) = (id.version, text);
-                    document.checked = None;
+                    document.changed = true;
                 }
             }
             "textDocument/didSave" => {
                 let saved: DidSaveTextDocumentParams = serde_json::from_value(params)?;
                 if let Some(document) = self.documents.get_mut(saved.text_document.uri.as_str()) {
                     document.look_at_file();
-                    document.checked = None;
+                    document.changed = true;
                 }
             }
             "textDocument/didClose" => {
@@ -423,10 +426,10 @@ impl Server {
     /// Check every document whose text is new.
     fn check(&mut self) -> Result<()> {
         let mut found = Vec::new();
-        for document in self.documents.values_mut().filter(|d| d.checked.is_none()) {
+        for document in self.documents.values_mut().filter(|d| d.changed) {
             let input = document.input();
             let (checked, shown) = examine(document, &input);
-            document.checked = Some(checked);
+            (document.changed, document.checked) = (false, checked);
             found.push((document.uri.clone(), Some(document.version), shown));
         }
         for (uri, version, shown) in found {
@@ -488,14 +491,14 @@ fn reply<P: DeserializeOwned, R: Serialize>(
 }
 
 /// Check a document. The second part is what the editor shows.
-fn examine(document: &Document, input: &[u8]) -> (Checked, Vec<Diagnostic>) {
+fn examine(document: &Document, input: &[u8]) -> (Option<Checked>, Vec<Diagnostic>) {
     let lines: Vec<_> = document.text.split('\n').map(tidy).collect();
     let whole = |at: usize| on_line(at, 0, lines.get(at).map_or(0, |line| width(line)));
     if document.text.contains(LOST) {
         let text = "Le fichier n'est pas ouvert en ISO-8859-1, l'encodage des DSN. Rouvrez-le avec \
                     cet encodage avant de le modifier, sinon ses accents seront perdus.";
         let shown = vec![diagnostic(whole(0), DiagnosticSeverity::ERROR, text.into())];
-        return (Checked::default(), shown);
+        return (None, shown);
     }
     // The line that names the norm also says how far the check goes.
     let named = lines.iter().position(|line| line.trim_ascii_start().starts_with("S10.G00.00.006"));
@@ -531,5 +534,5 @@ fn examine(document: &Document, input: &[u8]) -> (Checked, Vec<Diagnostic>) {
         let code = Some(NumberOrString::String(d.code.clone()));
         Diagnostic { code, ..diagnostic(on_line(at, start, end), severity, message) }
     }));
-    (Checked { year, diagnostics: report.diagnostics, automatic: OnceCell::new() }, shown)
+    (Some(Checked { year, report, automatic: OnceCell::new() }), shown)
 }

@@ -86,9 +86,8 @@ Les numéros sont ceux du fichier avant la commande, même avec plusieurs option
 /// The releases of DSN-Val that the results follow.
 fn versions() -> &'static str {
     static TEXT: LazyLock<String> = LazyLock::new(|| {
-        let norms = Edition::ALL.map(|edition| {
-            format!("\nDSN-Val {} ({})", Norm::get(edition).release(), edition.name())
-        });
+        let norms = Edition::ALL
+            .map(|edition| format!("\nDSN-Val {} ({})", edition.release(), edition.name()));
         env!("CARGO_PKG_VERSION").to_string() + &norms.concat()
     });
     &TEXT
@@ -132,11 +131,34 @@ fn read(file: &Path) -> Result<Vec<u8>> {
     Ok(input)
 }
 
-fn code(outcome: Outcome) -> u8 {
-    match outcome {
-        Outcome::NoErrors => 0,
-        Outcome::Errors => 1,
-        Outcome::NotChecked => 3,
+/// What a command ends with, from the least to the most serious.
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+enum Status {
+    Fine,
+    Errors,
+    NotChecked,
+    Failed,
+}
+
+impl From<Outcome> for Status {
+    fn from(outcome: Outcome) -> Self {
+        match outcome {
+            Outcome::NoErrors => Self::Fine,
+            Outcome::Errors => Self::Errors,
+            Outcome::NotChecked => Self::NotChecked,
+        }
+    }
+}
+
+impl From<Status> for ExitCode {
+    fn from(status: Status) -> Self {
+        match status {
+            Status::Fine => 0,
+            Status::Errors => 1,
+            Status::Failed => 2,
+            Status::NotChecked => 3,
+        }
+        .into()
     }
 }
 
@@ -176,24 +198,25 @@ fn counted(count: usize, one: &str, several: &str) -> String {
 /// Report on one file, after its correction if there is one.
 fn check_one(file: &Path, options: &Check) -> Result<(String, Outcome)> {
     let input = read(file)?;
-    let norm = Norm::of(&input);
-    let json = |report: &Report| {
-        let row = Row { file: &file.to_string_lossy(), report };
-        Ok((serde_json::to_string(&row)? + "\n", report.outcome))
-    };
-    if options.json && !options.fix {
-        return json(&norm.check(&input, year()));
-    }
-    let correction = norm.fix(&input, year())?;
-    let (mut text, report, resolved) = if options.fix {
-        (edit::save(file, &correction)?, correction.corrected(), &[][..])
-    } else {
-        (String::new(), &correction.report, correction.resolved.as_slice())
+    let (norm, year) = (Norm::of(&input), year());
+    let report = norm.check(&input, year);
+    let (mut text, report, resolved) = match (options.fix, options.json) {
+        (false, true) => (String::new(), report, Vec::new()),
+        (false, false) => {
+            let fixes = norm.correct(&input, report, &[], year)?;
+            (String::new(), fixes.before, fixes.resolved)
+        }
+        (true, _) => {
+            let fixes = norm.correct(&input, report, &[], year)?;
+            (edit::save(file, &fixes)?, fixes.after, Vec::new())
+        }
     };
     if options.json {
-        return json(report);
+        let row = Row { file: &file.to_string_lossy(), report: &report };
+        text = serde_json::to_string(&row)? + "\n";
+    } else {
+        text += &summary(file, &report, &Advice { norm, resolved: &resolved });
     }
-    text += &summary(file, report, &Advice { norm, resolved });
     Ok((text, report.outcome))
 }
 
@@ -217,13 +240,13 @@ fn declarations(folder: &Path) -> Result<Vec<PathBuf>> {
     Ok(found)
 }
 
-/// Print what was found in a file, and return its code.
-fn show(found: Result<(String, Outcome)>) -> io::Result<u8> {
+/// Print what was found in a file.
+fn show(found: Result<(String, Outcome)>) -> io::Result<Status> {
     match found {
-        Ok((text, outcome)) => print(&text).map(|()| code(outcome)),
+        Ok((text, outcome)) => print(&text).map(|()| outcome.into()),
         Err(error) => {
             eprintln!("{error:#}");
-            Ok(2)
+            Ok(Status::Failed)
         }
     }
 }
@@ -237,9 +260,7 @@ fn at_once(options: &Check) -> usize {
     thread::available_parallelism().map_or(1, NonZero::get)
 }
 
-fn check(options: &Check) -> Result<u8> {
-    // From the least to the most serious.
-    const ORDER: [u8; 4] = [0, 1, 3, 2];
+fn check(options: &Check) -> Result<Status> {
     let mut files = Vec::new();
     for path in &options.files {
         match path.is_dir().then(|| declarations(path)) {
@@ -249,8 +270,8 @@ fn check(options: &Check) -> Result<u8> {
         }
     }
     let limit = at_once(options);
-    let codes = thread::scope(|scope| {
-        let mut codes = Vec::new();
+    thread::scope(|scope| {
+        let mut worst = Status::Fine;
         // The oldest comes first, to print the results in the order of the files.
         let mut running = VecDeque::new();
         let finish = |oldest: ScopedJoinHandle<'_, _>| {
@@ -258,18 +279,15 @@ fn check(options: &Check) -> Result<u8> {
         };
         for file in files {
             if running.len() == limit {
-                codes.extend(running.pop_front().map(finish).transpose()?);
+                worst = worst.max(running.pop_front().map_or(Ok(worst), finish)?);
             }
             running.push_back(scope.spawn(|| check_one(&file?, options)));
         }
         for oldest in running {
-            codes.push(finish(oldest)?);
+            worst = worst.max(finish(oldest)?);
         }
-        io::Result::Ok(codes)
-    })?;
-    let ranks = codes.iter().filter_map(|found| ORDER.iter().position(|code| code == found));
-    let worst = ranks.max().unwrap_or(0);
-    Ok(ORDER.get(worst).copied().unwrap_or(2))
+        Ok(worst)
+    })
 }
 
 /// Text without characters that could disturb a terminal.
@@ -305,7 +323,7 @@ fn review(correction: &Correction<'_>) -> Result<String> {
             writeln!(text, "  ligne {}, {} : {message}", d.line.unwrap_or(1), d.code)?;
         }
     }
-    text += match correction.corrected().outcome {
+    text += match correction.after.outcome {
         Outcome::Errors => "Il reste des erreurs.",
         Outcome::NoErrors => "Aucune erreur parmi les règles contrôlées.",
         Outcome::NotChecked => "Déclaration non contrôlée.",
@@ -313,7 +331,7 @@ fn review(correction: &Correction<'_>) -> Result<String> {
     Ok(text)
 }
 
-fn run(cli: Cli) -> Result<u8> {
+fn run(cli: Cli) -> Result<Status> {
     match cli.command {
         Command::Check(options) => {
             let piped = options.files.iter().any(|file| file.as_os_str() == "-");
@@ -322,28 +340,28 @@ fn run(cli: Cli) -> Result<u8> {
         }
         Command::Show(options) => {
             print(&edit::show(&options)?)?;
-            Ok(0)
+            Ok(Status::Fine)
         }
         Command::Edit { file, edits } => {
             ensure!(file.as_os_str() != "-", "edit modifie un fichier, pas l'entrée standard");
             let (text, outcome) = edit::edit(&file, edits)?;
             print(&text)?;
-            Ok(code(outcome))
+            Ok(outcome.into())
         }
         Command::Describe { field } => {
             let found = describe(&field);
             ensure!(!found.is_empty(), "rubrique inconnue");
             print(&(serde_json::to_string_pretty(&found)? + "\n"))?;
-            Ok(0)
+            Ok(Status::Fine)
         }
-        Command::Lsp => lsp::run().map(|()| 0),
-        Command::Mcp => mcp::run().map(|()| 0),
+        Command::Lsp => lsp::run().map(|()| Status::Fine),
+        Command::Mcp => mcp::run().map(|()| Status::Fine),
     }
 }
 
 fn main() -> ExitCode {
     match run(Cli::parse()) {
-        Ok(code) => code.into(),
+        Ok(status) => status.into(),
         // A reader such as head may close the pipe early.
         Err(error)
             if error.downcast_ref().map(io::Error::kind) == Some(io::ErrorKind::BrokenPipe) =>
@@ -352,7 +370,7 @@ fn main() -> ExitCode {
         }
         Err(error) => {
             eprintln!("dsn : {error:#}");
-            2.into()
+            Status::Failed.into()
         }
     }
 }

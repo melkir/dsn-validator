@@ -183,27 +183,18 @@ impl Explorer {
     /// Ask once what to do with all the changes that closing would lose, then close. Nothing is
     /// closed before the answer, or if one of the files cannot be saved.
     fn settle(&mut self, ui: &mut Ui<'_>) {
-        let target = match self.closing.take() {
-            None => return,
-            Some(Closing::Keeping) if self.tabs.iter().any(Editor::busy) => {
-                self.closing = Some(Closing::Keeping);
-                return;
-            }
-            Some(Closing::Keeping) => {
-                if !self.tabs.iter().any(|tab| Target::Window.loses(tab)) {
-                    return ui.close_window();
-                }
-                Target::Window
-            }
-            Some(Closing::Saving(target)) => {
-                if self.tabs.iter().any(Editor::busy) {
-                    self.closing = Some(Closing::Saving(target));
-                } else if !self.tabs.iter().any(|tab| target.loses(tab)) {
-                    self.end(ui, &target);
-                }
-                return;
-            }
-            Some(Closing::Asked(target)) => target,
+        let Some(closing) = self.closing.take() else { return };
+        if !matches!(closing, Closing::Asked(_)) && self.tabs.iter().any(Editor::busy) {
+            self.closing = Some(closing);
+            return;
+        }
+        let loses = |target: &Target| self.tabs.iter().any(|tab| target.loses(tab));
+        let target = match closing {
+            Closing::Asked(target) => target,
+            Closing::Keeping if loses(&Target::Window) => Target::Window,
+            Closing::Keeping => return ui.close_window(),
+            Closing::Saving(target) if loses(&target) => return,
+            Closing::Saving(target) => return self.end(ui, &target),
         };
         let names = self.tabs.iter().filter(|tab| target.loses(tab)).map(Editor::name);
         let Some(answer) = question(ui, &names.collect::<Vec<_>>()) else {

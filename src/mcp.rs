@@ -143,7 +143,7 @@ fn summary(correction: &Correction<'_>) -> Value {
         json!({"count": found.len(), "first": first})
     };
     json!({
-        "outcome": correction.corrected().outcome,
+        "outcome": correction.after.outcome,
         "changes": changes(correction),
         "resolved": list(&correction.resolved),
         "introduced": list(&correction.introduced),
@@ -165,18 +165,15 @@ fn problems(report: &Report) -> Value {
 
 /// Apply the edits of the assistant, or without any, what needs no choice.
 fn correct<'a>(input: &'a [u8], edits: &[Edit]) -> Result<Correction<'a>> {
-    let norm = Norm::of(input);
-    match edits {
-        [] => norm.fix(input, year()),
-        edits => norm.edit(input, edits, year()),
-    }
+    let (norm, year) = (Norm::of(input), year());
+    norm.correct(input, norm.check(input, year), edits, year)
 }
 
 /// The errors of a file, without its values.
 fn check(path: &Path) -> Result<Value> {
     let input = declaration(path)?;
-    let fixes = Norm::of(&input).fix(&input, year())?;
-    let report = &fixes.report;
+    let fixes = correct(&input, &[])?;
+    let report = &fixes.before;
     Ok(json!({
         "outcome": report.outcome,
         "notice": report.notice,

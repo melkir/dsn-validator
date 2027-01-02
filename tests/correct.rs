@@ -9,17 +9,14 @@ const NAME: &str = "S10.G00.01.003";
 /// The input is never freed, as the output may be the same bytes.
 fn run(input: &str, edits: &[Edit]) -> anyhow::Result<Correction<'static>> {
     let bytes: &[u8] = input.chars().map(|c| u8::try_from(c).unwrap()).collect::<Vec<_>>().leak();
-    let correction = match edits {
-        [] => NORM.fix(bytes, 2026),
-        edits => NORM.edit(bytes, edits, 2026),
-    }?;
+    let correction = NORM.correct(bytes, NORM.check(bytes, 2026), edits, 2026)?;
     assert_report(&correction);
     Ok(correction)
 }
 
 fn assert_report(correction: &Correction<'_>) {
     let expected = NORM.check(&correction.output, 2026);
-    let actual = correction.corrected();
+    let actual = &correction.after;
     assert_eq!(actual.outcome, expected.outcome);
     assert_eq!(actual.diagnostics, expected.diagnostics);
     assert_eq!(actual.checked, expected.checked);
@@ -51,7 +48,7 @@ fn a_valid_file_is_returned_unchanged() {
         let correction = run(&input, &[]).unwrap();
         assert_eq!(text(&correction), input);
         assert!(correction.changes.is_empty());
-        assert_eq!(correction.corrected().outcome, Outcome::NoErrors);
+        assert_eq!(correction.after.outcome, Outcome::NoErrors);
     }
 }
 
@@ -70,8 +67,8 @@ fn spaces_and_totals_are_fixed() {
     assert_eq!(lines, [line, 38, 39]);
     assert!(correction.changes.iter().all(|c| c.reason.is_some()));
     assert_eq!(correction.changes[1].before.as_deref(), Some("S90.G00.90.001,'12'"));
-    assert_eq!(correction.introduced, [] as [dsn_validator::Diagnostic; 0]);
-    assert_eq!(correction.corrected().outcome, Outcome::NoErrors);
+    assert!(correction.introduced.is_empty(), "{:?}", correction.introduced);
+    assert_eq!(correction.after.outcome, Outcome::NoErrors);
 }
 
 /// The time must follow the size of the file, not its square. It is compared with the time of a
@@ -86,7 +83,7 @@ fn many_lines_are_fixed_quickly() {
     NORM.check(input.as_bytes(), 2026);
     let check = start.elapsed();
     let start = Instant::now();
-    let correction = NORM.fix(input.as_bytes(), 2026).unwrap();
+    let correction = run(&input, &[]).unwrap();
     let fix = start.elapsed();
     let fixed = correction.changes.iter().filter(|c| (line..line + LINES).contains(&c.line));
     assert_eq!(fixed.count(), LINES);
@@ -103,8 +100,8 @@ fn a_missing_total_does_not_replace_another_line() {
             text.lines().map(|line| line.split(',').next().unwrap().to_string()).collect::<Vec<_>>()
         };
         assert_eq!(fields(&text(&correction)), fields(&input));
-        assert_eq!(correction.introduced, [] as [Diagnostic; 0]);
-        assert_eq!(correction.corrected().outcome, Outcome::Errors);
+        assert!(correction.introduced.is_empty(), "{:?}", correction.introduced);
+        assert_eq!(correction.after.outcome, Outcome::Errors);
     }
 }
 
@@ -116,7 +113,7 @@ fn ambiguous_values_are_left_alone() {
         let correction = run(&input, &[]).unwrap();
         assert_eq!(text(&correction), input);
         assert!(correction.changes.is_empty());
-        assert_eq!(correction.corrected().outcome, Outcome::Errors);
+        assert_eq!(correction.after.outcome, Outcome::Errors);
     }
 }
 
@@ -144,13 +141,13 @@ fn edits_are_placed_and_totals_follow() {
     assert_eq!(correction.changes.len(), 1);
     assert_eq!((correction.changes[0].line, &correction.changes[0].before), (line, &None));
     assert!(codes(&correction.resolved).contains(&"CST-03"));
-    assert_eq!(correction.introduced, [] as [dsn_validator::Diagnostic; 0]);
+    assert!(correction.introduced.is_empty(), "{:?}", correction.introduced);
 
     let delete = edits(serde_json::json!([{"action": "delete", "line": line, "field": NAME}]));
     let correction = run(VALID, &delete).unwrap();
     assert_eq!(text(&correction), input.replace("'39'", "'38'"));
     assert_eq!(codes(&correction.introduced), ["CST-03"]);
-    assert_eq!(correction.corrected().outcome, Outcome::Errors);
+    assert_eq!(correction.after.outcome, Outcome::Errors);
 }
 
 #[test]
@@ -276,7 +273,7 @@ fn the_landing_page_shows_real_results() {
     let input = include_str!("cases/linked-contract.dsn");
     let errors: Vec<_> = {
         let correction = run(input, &[]).unwrap();
-        correction.report.diagnostics.iter().map(|found| found.line.unwrap()).collect()
+        correction.before.diagnostics.iter().map(|found| found.line.unwrap()).collect()
     };
     assert_eq!(errors, [57, 85, 118, 121]);
     let replace = |lines: &[(usize, &str)], value: &str| {
@@ -297,6 +294,6 @@ fn the_landing_page_shows_real_results() {
     let shown = page.split_once("| jq</summary><pre>").unwrap().1.split_once("</pre>").unwrap().0;
     let shown = shown.replace("<span class=\"text\">", "").replace("</span>", "");
     let correction = run(&VALID.replace("90.001,'39'", "90.001,'12'"), &[]).unwrap();
-    let report = serde_json::to_value(&correction.report).unwrap();
+    let report = serde_json::to_value(&correction.before).unwrap();
     assert_eq!(serde_json::from_str::<serde_json::Value>(&shown).unwrap(), report);
 }
